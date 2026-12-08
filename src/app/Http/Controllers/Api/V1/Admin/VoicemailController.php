@@ -70,7 +70,8 @@ class VoicemailController extends Controller
      *                     @OA\Property(property="meta", type="object", example={"duration": "30", "url": "https://example.com/voicemail.mp3"}),
      *                     @OA\Property(property="recording_url", type="string", nullable=true, description="Signed /media proxy URL that streams the recording (Twilio media requires auth)", example="https://example.org/media?recording=...&signature=...")
      *                 )
-     *             )
+     *             ),
+     *             @OA\Property(property="hidden_count", type="integer", example=3, description="Voicemails that are only hidden from this list, so their recordings may still be in Twilio. POST /api/v1/voicemail/restore puts them back.")
      *         )
      *     ),
      *     @OA\Response(
@@ -123,7 +124,78 @@ class VoicemailController extends Controller
         }, $this->voicemailRepository->get($serviceBodyId));
 
         return response()->json([
-            'data' => $voicemails
+            'data' => $voicemails,
+            'hidden_count' => $this->voicemailRepository->hiddenCount($serviceBodyId),
+        ]);
+    }
+
+    /**
+     * Restore hidden voicemails
+     *
+     * @OA\Post(
+     *     path="/api/v1/voicemail/restore",
+     *     summary="Restore hidden voicemails",
+     *     description="Puts back on the admin list the voicemails of a service body that Yap before 4.5.3 only hid, so deleting them removes their Twilio recordings",
+     *     operationId="restoreVoicemails",
+     *     tags={"Voicemails"},
+     *     security={{"sanctum":{}}},
+     *     @OA\Parameter(
+     *         name="serviceBodyId",
+     *         description="ID of the service body",
+     *         required=true,
+     *         in="query",
+     *         @OA\Schema(
+     *             type="integer",
+     *             format="int64"
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=200,
+     *         description="Hidden voicemails restored",
+     *         @OA\JsonContent(
+     *             @OA\Property(property="restored", type="integer", example=3)
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=401,
+     *         description="Unauthenticated",
+     *         @OA\JsonContent(
+     *             @OA\Property(property="message", type="string", example="Unauthenticated.")
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=403,
+     *         description="Not authorized",
+     *         @OA\JsonContent(
+     *             @OA\Property(property="message", type="string", example="Not authorized")
+     *         )
+     *     )
+     * )
+     *
+     * @param Request $request
+     * @return JsonResponse
+     */
+    public function restore(Request $request): JsonResponse
+    {
+        $serviceBodyId = $request->query('serviceBodyId');
+
+        if (!$serviceBodyId) {
+            return response()->json([
+                'message' => 'Service body ID is required'
+            ], 400);
+        }
+
+        if (!is_numeric($serviceBodyId) || intval($serviceBodyId) <= 0) {
+            return response()->json(['message' => 'Invalid service body ID'], 400);
+        }
+        $serviceBodyId = intval($serviceBodyId);
+
+        if (!$this->authorizeServiceBody($serviceBodyId)) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
+        return response()->json([
+            'restored' => $this->voicemailRepository->restoreHidden($serviceBodyId),
         ]);
     }
 

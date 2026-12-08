@@ -91,6 +91,7 @@ Route::group([
         Route::resource('session', 'SessionController')->only(['store']);
         Route::resource('cache', 'CacheController')->only(['store']);
         Route::post('voicemail/delete', 'VoicemailController@destroyMany');
+        Route::post('voicemail/restore', 'VoicemailController@restore');
         Route::resource('voicemail', 'VoicemailController')->only(['index', 'destroy']);
         Route::controller(SettingsController::class)->group(function () {
             Route::get('settings', 'index');

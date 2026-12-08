@@ -20,7 +20,7 @@ class VoicemailRepository
             ->where('service_body_id', $service_body_id)
             ->where(function ($query) {
                 $query->whereHas('eventStatus', function ($q) {
-                    $q->where('status', '<>', EventStatusId::VOICEMAIL_DELETED);
+                    $q->whereNotIn('status', EventStatusId::VOICEMAIL_HIDDEN);
                 })->orWhereDoesntHave('eventStatus');
             })
             ->get()
@@ -57,11 +57,59 @@ class VoicemailRepository
                 'event_id' => EventId::VOICEMAIL
             ],
             [
-                'status' => EventStatusId::VOICEMAIL_DELETED
+                'status' => EventStatusId::VOICEMAIL_RECORDING_DELETED
             ]
         );
 
         return true;
+    }
+
+    /**
+     * Voicemails of this service body that were only hidden from the admin
+     * list, so their recordings may still be in Twilio.
+     */
+    public function hiddenCount(int $service_body_id): int
+    {
+        return $this->hiddenEvents($service_body_id)->count();
+    }
+
+    /**
+     * Put this service body's hidden voicemails back on the admin list, so
+     * deleting them there removes their Twilio recordings. Returns how many
+     * voicemails came back.
+     */
+    public function restoreHidden(int $service_body_id): int
+    {
+        return DB::transaction(function () use ($service_body_id) {
+            $count = $this->hiddenEvents($service_body_id)->count();
+            if ($count === 0) {
+                return 0;
+            }
+
+            EventStatus::query()
+                ->where('event_id', EventId::VOICEMAIL)
+                ->where('status', EventStatusId::VOICEMAIL_DELETED)
+                ->whereIn(
+                    'callsid',
+                    RecordEvent::query()
+                        ->select('callsid')
+                        ->where('event_id', EventId::VOICEMAIL)
+                        ->where('service_body_id', $service_body_id)
+                )
+                ->delete();
+
+            return $count;
+        });
+    }
+
+    private function hiddenEvents(int $service_body_id)
+    {
+        return RecordEvent::query()
+            ->where('event_id', EventId::VOICEMAIL)
+            ->where('service_body_id', $service_body_id)
+            ->whereHas('eventStatus', function ($q) {
+                $q->where('status', EventStatusId::VOICEMAIL_DELETED);
+            });
     }
 
     public static function recordingSidFromMeta(?string $meta): ?string

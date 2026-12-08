@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Constants\DataType;
 use App\Constants\EventId;
+use App\Constants\EventStatusId;
 use App\Models\User;
 use App\Services\SettingsService;
 use App\Structures\RecordType;
@@ -33,6 +34,14 @@ class TestEnvironmentSeeder extends Seeder
         ['callsid' => 'CAe2e0000000000000000000000000vm1', 'recording' => 'REe2e00000000000000000000000000001', 'from' => '+15005550111', 'pin' => 1111111],
         ['callsid' => 'CAe2e0000000000000000000000000vm2', 'recording' => 'REe2e00000000000000000000000000002', 'from' => '+15005550112', 'pin' => 2222222],
         ['callsid' => 'CAe2e0000000000000000000000000vm3', 'recording' => 'REe2e00000000000000000000000000003', 'from' => '+15005550113', 'pin' => 3333333],
+    ];
+
+    // A Manhattan voicemail that Yap before 4.5.3 only hid from the admin list,
+    // for "Restore hidden voicemails". It has no call record, so the reports
+    // specs don't see it.
+    public const HIDDEN_VOICEMAIL = [
+        'callsid' => 'CAe2e000000000000000000000hiddenvm',
+        'recording' => 'REe2e00000000000000000000000000004',
     ];
 
     public function run() : void
@@ -169,6 +178,20 @@ class TestEnvironmentSeeder extends Seeder
             ]);
             DB::table('sessions')->insert(['callsid' => $voicemail['callsid'], 'pin' => $voicemail['pin']]);
         }
+
+        $hidden = self::HIDDEN_VOICEMAIL;
+        $this->event($hidden['callsid'], $time->copy()->subHour(), EventId::VOICEMAIL, self::MANHATTAN, [
+            'url' => sprintf(
+                'https://api.twilio.com/2010-04-01/Accounts/%s/Recordings/%s',
+                $accountSid,
+                $hidden['recording']
+            ),
+        ]);
+        DB::table('event_status')->insert([
+            'callsid' => $hidden['callsid'],
+            'event_id' => EventId::VOICEMAIL,
+            'status' => EventStatusId::VOICEMAIL_DELETED,
+        ]);
     }
 
     /**

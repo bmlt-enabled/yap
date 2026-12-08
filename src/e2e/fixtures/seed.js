@@ -30,4 +30,7 @@ export const VOICEMAILS = [
   { callsid: 'CAe2e0000000000000000000000000vm3', recording: 'REe2e00000000000000000000000000003', from: '+15005550113', pin: '3333333' },
 ];
 
+// A Manhattan voicemail only hidden from the admin list (no call record).
+export const HIDDEN_VOICEMAIL = { callsid: 'CAe2e000000000000000000000hiddenvm', recording: 'REe2e00000000000000000000000000004' };
+
 export const SCHEDULE_VOLUNTEER = { name: 'E2E Schedule Volunteer', phone: '555-0100' };
