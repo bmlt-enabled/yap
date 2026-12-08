@@ -6,7 +6,7 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         php:
@@ -25,7 +25,7 @@ jobs:
   package-smoke:
     # Builds the zip exactly as the package job does and boots it, so a package
     # that can't boot fails the tag before the GitHub release is created (#1641, #1669).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         php:
@@ -47,7 +47,7 @@ jobs:
         run: .github/scripts/smoke-package.sh src/yap-smoke.zip
 
   create_release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         php:
@@ -88,7 +88,7 @@ jobs:
           prerelease: ${{ env.RELEASE_TYPE }}
 
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         php:
