@@ -1410,6 +1410,42 @@ function deleteVoicemail(callsid)
     return false;
 }
 
+function restoreHiddenVoicemails(serviceBodyId, hiddenCount)
+{
+    if (!serviceBodyId) {
+        return false;
+    }
+
+    var noun = hiddenCount === 1 ? "voicemail" : "voicemails";
+    if (!confirm("Restore " + hiddenCount + " hidden " + noun + " to this list? You can then delete them to remove the recordings from Twilio.")) {
+        return false;
+    }
+
+    spinnerDialog(true, "Restoring hidden voicemails...", function () {
+        $.ajax({
+            async: false,
+            type: "POST",
+            url: "../api/v1/voicemail/restore",
+            data: {
+                "service_body_id": serviceBodyId
+            },
+            complete: function (res) {
+                if (res.status >= 200 && res.status < 300) {
+                    var restored = (res.responseJSON && res.responseJSON.restored) || 0;
+                    location.href = "voicemail?service_body_id=" + encodeURIComponent(serviceBodyId)
+                        + "&restored=" + encodeURIComponent(restored);
+                    return;
+                }
+                var message = (res.responseJSON && res.responseJSON.error) || "Error restoring hidden voicemails";
+                showVoicemailDeleteError(message);
+            },
+            timeout: 60000
+        });
+    });
+
+    return false;
+}
+
 function deleteSelectedVoicemails()
 {
     if (typeof table === "undefined" || !table.getSelectedData) {

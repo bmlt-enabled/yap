@@ -18,14 +18,76 @@ class VoicemailRepository
             "SELECT re.`callsid`,s.`pin`,r.`from_number`,r.`to_number`,CONCAT(re.`event_time`, 'Z') as event_time,re.`meta` FROM records_events re
     LEFT OUTER JOIN records r ON re.callsid = r.callsid
     LEFT OUTER JOIN sessions s ON r.callsid = s.callsid
-    LEFT OUTER JOIN event_status es ON re.callsid = es.callsid where re.event_id = ? and service_body_id = ? and (es.event_id = ? and es.status <> ? OR es.id IS NULL);",
-            [EventId::VOICEMAIL, $service_body_id, EventId::VOICEMAIL, EventStatusId::VOICEMAIL_DELETED]
+    LEFT OUTER JOIN event_status es ON re.callsid = es.callsid and es.event_id = ? where re.event_id = ? and service_body_id = ? and (es.id IS NULL OR es.status NOT IN (?, ?));",
+            [
+                EventId::VOICEMAIL,
+                EventId::VOICEMAIL,
+                $service_body_id,
+                EventStatusId::VOICEMAIL_DELETED,
+                EventStatusId::VOICEMAIL_RECORDING_DELETED,
+            ]
         );
     }
 
     /**
-     * Remove the Twilio recording, then hide the voicemail from the admin list.
-     * A recording Twilio has already removed (HTTP 404) is treated as success.
+     * Voicemails of this service body that were only hidden from the admin
+     * list, so their recordings may still be in Twilio.
+     */
+    public function hiddenCount(int $service_body_id): int
+    {
+        return $this->hiddenEvents($service_body_id)->count();
+    }
+
+    /**
+     * Put this service body's hidden voicemails back on the admin list, so
+     * deleting them there removes their Twilio recordings. Only clears
+     * VOICEMAIL_DELETED rows of voicemail events: voicemails whose recording
+     * was deleted (VOICEMAIL_RECORDING_DELETED) stay hidden. Returns how many
+     * voicemails came back.
+     */
+    public function restoreHidden(int $service_body_id): int
+    {
+        return DB::transaction(function () use ($service_body_id) {
+            $count = $this->hiddenEvents($service_body_id)->count();
+            if ($count === 0) {
+                return 0;
+            }
+
+            EventStatus::query()
+                ->where('event_id', EventId::VOICEMAIL)
+                ->where('status', EventStatusId::VOICEMAIL_DELETED)
+                ->whereIn(
+                    'callsid',
+                    RecordEvent::query()
+                        ->select('callsid')
+                        ->where('event_id', EventId::VOICEMAIL)
+                        ->where('service_body_id', $service_body_id)
+                )
+                ->delete();
+
+            return $count;
+        });
+    }
+
+    private function hiddenEvents(int $service_body_id)
+    {
+        return RecordEvent::query()
+            ->where('event_id', EventId::VOICEMAIL)
+            ->where('service_body_id', $service_body_id)
+            ->whereExists(function ($query) {
+                $query->select(DB::raw(1))
+                    ->from('event_status')
+                    ->whereColumn('event_status.callsid', 'records_events.callsid')
+                    ->where('event_status.event_id', EventId::VOICEMAIL)
+                    ->where('event_status.status', EventStatusId::VOICEMAIL_DELETED);
+            });
+    }
+
+    /**
+     * Remove the Twilio recording, then hide the voicemail from the admin list
+     * as VOICEMAIL_RECORDING_DELETED, so "Restore hidden voicemails" never
+     * offers it again. A recording Twilio has already removed (HTTP 404) is
+     * treated as success.
      */
     public function delete(string $callsid): ?EventStatus
     {
@@ -46,7 +108,7 @@ class VoicemailRepository
                 'event_id' => EventId::VOICEMAIL,
             ],
             [
-                'status' => EventStatusId::VOICEMAIL_DELETED,
+                'status' => EventStatusId::VOICEMAIL_RECORDING_DELETED,
             ]
         );
     }

@@ -30,6 +30,14 @@ class AuthorizationService
         return in_array($serviceBodyId, $this->serviceBodyRights);
     }
 
+    public function serviceBody($serviceBodyId): bool
+    {
+        if (!is_array($this->serviceBodyRights) || !is_numeric($serviceBodyId)) {
+            return false;
+        }
+        return in_array(intval($serviceBodyId), array_map('intval', $this->serviceBodyRights), true);
+    }
+
     public function canManageUsers(): bool
     {
         return (isset($_SESSION['auth_is_admin']) && $_SESSION['auth_is_admin']) ||
