@@ -1,20 +1,20 @@
 import { test, expect, resetDatabase } from './fixtures/auth.js';
-import { BROOKLYN, VOICEMAILS } from './fixtures/seed.js';
+import { BROOKLYN, HIDDEN_VOICEMAIL, MANHATTAN, VOICEMAILS } from './fixtures/seed.js';
 
 // The e2e server runs with TWILIO_FAKE_MODE=true: recording deletes and /media
 // fetches are recorded in the database instead of going to Twilio, and
 // /fake-twilio/requests lists them.
 
-async function openVoicemail(page) {
+async function openVoicemail(page, serviceBody = BROOKLYN) {
   await page.getByRole('link', { name: 'Service Bodies' }).click();
   await page.waitForURL('**/serviceBodies');
 
   const loaded = page.waitForResponse((r) => r.url().includes('/api/v1/voicemail?') && r.ok());
-  await page.getByRole('row').filter({ hasText: BROOKLYN.row }).getByRole('button', { name: 'Voicemail' }).click();
+  await page.getByRole('row').filter({ hasText: serviceBody.row }).getByRole('button', { name: 'Voicemail' }).click();
   await loaded;
 
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: `Voicemail for ${BROOKLYN.name}` })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: `Voicemail for ${serviceBody.name}` })).toBeVisible();
   return dialog;
 }
 
@@ -43,6 +43,26 @@ test.describe('Voicemail', () => {
       await expect(row.getByRole('button', { name: 'Play' })).toBeVisible();
     }
     await expect(dialog.getByRole('button', { name: 'Delete selected' })).toBeDisabled();
+    // Nothing in Brooklyn is only hidden.
+    await expect(dialog.getByRole('button', { name: 'Restore hidden voicemails' })).toHaveCount(0);
+  });
+
+  test('restores voicemails an earlier Yap only hid', async ({ authenticatedPage: page }) => {
+    const dialog = await openVoicemail(page, MANHATTAN);
+    await expect(dialog.getByText('No voicemails found')).toBeVisible();
+    await expect(dialog.getByRole('alert')).toContainText('1 voicemail was only hidden by an earlier version of Yap');
+
+    page.once('dialog', (confirm) => {
+      expect(confirm.message()).toContain('Restore 1 hidden voicemail to this list?');
+      confirm.accept();
+    });
+    const restored = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/api/v1/voicemail/restore'));
+    await dialog.getByRole('button', { name: 'Restore hidden voicemails' }).click();
+    expect(await (await restored).json()).toEqual({ restored: 1 });
+
+    await expect(dialog.getByRole('button', { name: 'Restore hidden voicemails' })).toHaveCount(0);
+    await expect(dialog.getByRole('alert')).toContainText('Restored 1 hidden voicemail.');
+    await expect(voicemailRow(dialog, HIDDEN_VOICEMAIL)).toHaveCount(1);
   });
 
   test('Play opens the recording through the signed /media proxy', async ({ authenticatedPage: page, request }) => {

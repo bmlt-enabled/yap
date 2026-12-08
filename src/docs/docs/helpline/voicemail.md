@@ -8,6 +8,10 @@ This is configured through service body call handling, through your call strateg
 
 Recordings are now available in the admin portal under "Service Bodies > Call Records" for each respective area.
 
+Each service body's **Voicemail** button on the **Service Bodies** page lists its voicemails. **Play** streams the recording, and **Delete** permanently removes it from Twilio.
+
+Before 4.5.3, Delete only hid a voicemail in Yap and left its recording in Twilio. If a service body still has voicemails like that, its Voicemail list says how many and offers **Restore hidden voicemails**. Restore them, then delete them to remove the recordings from Twilio.
+
 ### Voicemail Notifications to SMS
 
 You can set up any volunteer to receive voicemail notifications. Enable the **Responder** checkbox on the volunteer card. See [Volunteer responder](./volunteer-responder) for details.

@@ -161,7 +161,7 @@ test('deleting a voicemail with no call record removes the Twilio recording and 
         ->assertJsonCount(0, 'data');
     $status = EventStatus::where('callsid', $callsid)->first();
     expect($status->event_id)->toBe(EventId::VOICEMAIL);
-    expect((int) $status->status)->toBe(EventStatusId::VOICEMAIL_DELETED);
+    expect((int) $status->status)->toBe(EventStatusId::VOICEMAIL_RECORDING_DELETED);
 });
 
 test('deleting a voicemail that has a call record still removes the Twilio recording', function () {
@@ -362,4 +362,117 @@ test('voicemail undelete prompts before restoring', function () {
     $this->getJson('/api/v1/voicemail?serviceBodyId=44')
         ->assertOk()
         ->assertJsonCount(0, 'data');
+});
+
+function hideVoicemail(string $callsid, int $status = EventStatusId::VOICEMAIL_DELETED): void
+{
+    EventStatus::create([
+        'callsid' => $callsid,
+        'event_id' => EventId::VOICEMAIL,
+        'status' => $status,
+    ]);
+}
+
+test('voicemail list counts the voicemails that are only hidden', function () {
+    actAsVoicemailAdmin();
+    $visible = 'CAeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1';
+    $hidden = 'CAeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee2';
+    $recordingDeleted = 'CAeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee3';
+    $otherBody = 'CAeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee4';
+    insertVoicemailEvent($visible);
+    insertVoicemailEvent($hidden);
+    insertVoicemailEvent($recordingDeleted);
+    insertVoicemailEvent($otherBody, 55);
+    hideVoicemail($hidden);
+    hideVoicemail($recordingDeleted, EventStatusId::VOICEMAIL_RECORDING_DELETED);
+    hideVoicemail($otherBody);
+
+    $this->getJson('/api/v1/voicemail?serviceBodyId=44')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.callsid', $visible)
+        ->assertJsonPath('hidden_count', 1);
+});
+
+test('restore puts back only this service body\'s hidden voicemails', function () {
+    actAsVoicemailAdmin();
+    $hidden = 'CAffffffffffffffffffffffffffffff1';
+    $hiddenNoRecord = 'CAffffffffffffffffffffffffffffff2';
+    $recordingDeleted = 'CAffffffffffffffffffffffffffffff3';
+    $otherBody = 'CAffffffffffffffffffffffffffffff4';
+    insertVoicemailEvent($hidden, 44, 'REffffffffffffffffffffffffffffff01', true);
+    insertVoicemailEvent($hiddenNoRecord, 44, 'REffffffffffffffffffffffffffffff02');
+    insertVoicemailEvent($recordingDeleted);
+    insertVoicemailEvent($otherBody, 55);
+    hideVoicemail($hidden);
+    hideVoicemail($hiddenNoRecord);
+    hideVoicemail($recordingDeleted, EventStatusId::VOICEMAIL_RECORDING_DELETED);
+    hideVoicemail($otherBody);
+    EventStatus::create([
+        'callsid' => $hidden,
+        'event_id' => EventId::VOLUNTEER_SEARCH,
+        'status' => EventStatusId::VOICEMAIL_DELETED,
+    ]);
+
+    $this->postJson('/api/v1/voicemail/restore?serviceBodyId=44')
+        ->assertOk()
+        ->assertExactJson(['restored' => 2]);
+
+    $response = $this->getJson('/api/v1/voicemail?serviceBodyId=44')
+        ->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('hidden_count', 0);
+    expect(collect($response->json('data'))->pluck('callsid')->sort()->values()->all())
+        ->toBe([$hidden, $hiddenNoRecord]);
+
+    expect(EventStatus::where('callsid', $recordingDeleted)->value('status'))
+        ->toEqual(EventStatusId::VOICEMAIL_RECORDING_DELETED);
+    expect(EventStatus::where('callsid', $otherBody)->value('status'))
+        ->toEqual(EventStatusId::VOICEMAIL_DELETED);
+    expect(EventStatus::where('callsid', $hidden)->where('event_id', EventId::VOLUNTEER_SEARCH)->count())
+        ->toBe(1);
+
+    $this->postJson('/api/v1/voicemail/restore?serviceBodyId=44')
+        ->assertOk()
+        ->assertExactJson(['restored' => 0]);
+});
+
+test('a restored voicemail can be deleted for real', function () {
+    actAsVoicemailAdmin();
+    $callsid = 'CAffffffffffffffffffffffffffffff5';
+    $recordingSid = 'REffffffffffffffffffffffffffffff05';
+    insertVoicemailEvent($callsid, 44, $recordingSid);
+    hideVoicemail($callsid);
+
+    $this->postJson('/api/v1/voicemail/restore?serviceBodyId=44')
+        ->assertOk()
+        ->assertExactJson(['restored' => 1]);
+
+    mockRecordingDeletes([$recordingSid => 200]);
+    $this->deleteJson('/api/v1/voicemail/' . $callsid . '?serviceBodyId=44')->assertOk();
+
+    // Deleted for real now, so it no longer counts as hidden.
+    $this->getJson('/api/v1/voicemail?serviceBodyId=44')
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('hidden_count', 0);
+});
+
+test('restore is rejected when the service body is not authorized', function () {
+    Sanctum::actingAs(User::factory()->create());
+    $callsid = 'CAffffffffffffffffffffffffffffff6';
+    insertVoicemailEvent($callsid);
+    hideVoicemail($callsid);
+
+    $this->postJson('/api/v1/voicemail/restore?serviceBodyId=44')
+        ->assertStatus(403);
+
+    expect(EventStatus::where('callsid', $callsid)->count())->toBe(1);
+});
+
+test('restore requires a valid service body id', function () {
+    actAsVoicemailAdmin();
+
+    $this->postJson('/api/v1/voicemail/restore')->assertStatus(400);
+    $this->postJson('/api/v1/voicemail/restore?serviceBodyId=abc')->assertStatus(400);
 });

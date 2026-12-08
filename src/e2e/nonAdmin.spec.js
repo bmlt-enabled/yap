@@ -72,6 +72,9 @@ test.describe('Service body admin', () => {
     const other = await request.get(`/api/v1/voicemail?serviceBodyId=${MANHATTAN.id}`, { headers });
     expect(other.status()).toBe(403);
 
+    const restoreOther = await request.post(`/api/v1/voicemail/restore?serviceBodyId=${MANHATTAN.id}`, { headers });
+    expect(restoreOther.status()).toBe(403);
+
     const serviceBodies = await (await request.get('/api/v1/rootServer/serviceBodies/user', { headers })).json();
     expect(serviceBodies.map((sb) => Number(sb.id))).toEqual([BROOKLYN.id]);
   });

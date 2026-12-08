@@ -25,6 +25,8 @@ import apiClient from '../services/api';
 export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName }) {
     const [voicemails, setVoicemails] = useState([]);
     const [selected, setSelected] = useState([]);
+    const [hiddenCount, setHiddenCount] = useState(0);
+    const [restoring, setRestoring] = useState(false);
     const [loading, setLoading] = useState(true);
     const [alert, setAlert] = useState({ show: false, message: '', severity: 'success' });
 
@@ -32,6 +34,7 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
         try {
             const response = await apiClient.get(`/api/v1/voicemail?serviceBodyId=${serviceBodyId}`);
             setVoicemails(response.data.data);
+            setHiddenCount(response.data.hidden_count || 0);
             setSelected([]);
         } catch (error) {
             console.error('Error fetching voicemails:', error);
@@ -108,6 +111,34 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
         }
     };
 
+    const handleRestoreHidden = async () => {
+        const noun = hiddenCount === 1 ? 'voicemail' : 'voicemails';
+        if (!window.confirm(`Restore ${hiddenCount} hidden ${noun} to this list? You can then delete them to remove the recordings from Twilio.`)) {
+            return;
+        }
+        setRestoring(true);
+        try {
+            const response = await apiClient.post(`/api/v1/voicemail/restore?serviceBodyId=${serviceBodyId}`);
+            const restored = response.data.restored || 0;
+            setHiddenCount(0);
+            setAlert({
+                show: true,
+                message: `Restored ${restored} hidden ${restored === 1 ? 'voicemail' : 'voicemails'}. Delete them to remove the recordings from Twilio.`,
+                severity: 'success'
+            });
+            fetchVoicemails();
+        } catch (error) {
+            console.error('Error restoring hidden voicemails:', error);
+            setAlert({
+                show: true,
+                message: error.response?.data?.message || 'Error restoring hidden voicemails',
+                severity: 'error'
+            });
+        } finally {
+            setRestoring(false);
+        }
+    };
+
     const handlePlay = (recordingUrl) => {
         // recording_url is a signed /media proxy link: Twilio requires Basic
         // Auth on recordings, so the server fetches the audio on our behalf.
@@ -153,6 +184,27 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
                         sx={{ mb: 2 }}
                     >
                         {alert.message}
+                    </Alert>
+                )}
+                {hiddenCount > 0 && (
+                    <Alert
+                        severity="info"
+                        sx={{ mb: 2 }}
+                        action={(
+                            <Button
+                                color="inherit"
+                                size="small"
+                                disabled={restoring}
+                                onClick={handleRestoreHidden}
+                            >
+                                Restore hidden voicemails
+                            </Button>
+                        )}
+                    >
+                        {hiddenCount === 1
+                            ? '1 voicemail was only hidden by an earlier version of Yap. Its recording may still be in Twilio.'
+                            : `${hiddenCount} voicemails were only hidden by an earlier version of Yap. Their recordings may still be in Twilio.`}
+                        {' '}Restore them to this list, then delete them to remove the recordings.
                     </Alert>
                 )}
                 <Button
