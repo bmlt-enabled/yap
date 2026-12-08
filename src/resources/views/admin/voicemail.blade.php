@@ -10,6 +10,25 @@
                                 echo e(sprintf("%s for %s", $settings->word('voicemail'), $service_body->name ?? $serviceBodyId)) ;?>
     </h3>
     <p class="text-muted">Delete permanently removes the recording from Twilio. This cannot be undone.</p>
+    @if (is_numeric(request()->query('restored')))
+        <?php $restoredCount = intval(request()->query('restored')); ?>
+        <div class="alert alert-success" role="alert" id="voicemail-restored-alert">
+            Restored {{ $restoredCount }} hidden {{ $restoredCount === 1 ? 'voicemail' : 'voicemails' }}. Delete them to remove the recordings from Twilio.
+        </div>
+    @endif
+    @if (($hiddenVoicemailCount ?? 0) > 0)
+        <div class="alert alert-info d-flex justify-content-between align-items-center" role="alert" id="voicemail-hidden-alert">
+            <span>
+                @if ($hiddenVoicemailCount === 1)
+                    1 voicemail was only hidden by an earlier version of Yap. Its recording may still be in Twilio.
+                @else
+                    {{ $hiddenVoicemailCount }} voicemails were only hidden by an earlier version of Yap. Their recordings may still be in Twilio.
+                @endif
+                Restore them to this list, then delete them to remove the recordings.
+            </span>
+            <button type="button" class="btn btn-sm btn-info ml-2" id="restore-hidden-voicemails" onclick="restoreHiddenVoicemails({{ intval($serviceBodyId) }}, {{ $hiddenVoicemailCount }})">Restore hidden voicemails</button>
+        </div>
+    @endif
     <button type="button" class="btn btn-danger mb-2" onclick="deleteSelectedVoicemails()">Delete selected</button>
     <div id="voicemail-table"></div>
 @include('admin.partials.footer')

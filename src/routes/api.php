@@ -25,6 +25,7 @@ Route::group([
     Route::resource('rootServer/servicebodies', 'RootServerServiceBodiesController')->only(['index']);
     Route::resource('events/status', 'EventStatusController')->only(['index', 'store']);
     Route::post('voicemail/delete', 'VoicemailController@destroyMany');
+    Route::post('voicemail/restore', 'VoicemailController@restore');
     Route::resource('settings', 'SettingsController')->only(['index']);
 });
 

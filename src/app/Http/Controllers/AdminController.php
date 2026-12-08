@@ -84,6 +84,15 @@ class AdminController extends Controller
             $data = array_merge($data, ["username" => $this->authn->username()]);
         }
 
+        if ($page == "voicemail") {
+            // Voicemails an earlier Yap only hid, which the admin can restore.
+            // Shown only for a service body the admin may delete voicemails in.
+            $serviceBodyId = $request->query("service_body_id");
+            $data["hiddenVoicemailCount"] = $this->authz->serviceBody($serviceBodyId)
+                ? $this->call->getVoicemail()->hiddenCount(intval($serviceBodyId))
+                : 0;
+        }
+
         if ($page == "home") {
             $data = array_merge($data, ["status" => $this->upgradeAdvisor->getStatus()]);
         }

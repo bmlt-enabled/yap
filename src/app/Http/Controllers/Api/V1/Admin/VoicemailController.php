@@ -22,6 +22,29 @@ class VoicemailController extends Controller
         $this->permissionService = $permissionService;
     }
 
+    /**
+     * Put back on the admin list the voicemails of a service body that Yap
+     * before 4.5.3 only hid, so deleting them removes their Twilio recordings.
+     */
+    public function restore(Request $request): JsonResponse
+    {
+        $serviceBodyId = $request->input('service_body_id');
+        if (!is_numeric($serviceBodyId) || intval($serviceBodyId) <= 0) {
+            return response()->json(['error' => 'Invalid service body ID'], 400)
+                ->header('Content-Type', 'application/json');
+        }
+        $serviceBodyId = intval($serviceBodyId);
+
+        if (!$this->permissionService->serviceBody($serviceBodyId)) {
+            return response()->json(['error' => 'Unauthorized'], 403)
+                ->header('Content-Type', 'application/json');
+        }
+
+        return response()->json([
+            'restored' => $this->voicemail->restoreHidden($serviceBodyId),
+        ])->header('Content-Type', 'application/json');
+    }
+
     public function destroyMany(Request $request): JsonResponse
     {
         $callsids = $request->input('callsids');
