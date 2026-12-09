@@ -87,6 +87,8 @@ Route::group([
         Route::resource('rootServer/serviceBodies/user', 'RootServerServiceBodiesForUserController')->only(['index'])
             ->names('rootServer.serviceBodies.user');
         Route::get('webhookFailures', 'WebhookFailuresController@index');
+        Route::get('databaseSchema', 'DatabaseSchemaController@index');
+        Route::post('databaseSchema/upgrade', 'DatabaseSchemaController@upgrade');
         Route::resource('events/status', 'EventStatusController')->only(['index', 'store']);
         Route::resource('session', 'SessionController')->only(['store']);
         Route::resource('cache', 'CacheController')->only(['store']);

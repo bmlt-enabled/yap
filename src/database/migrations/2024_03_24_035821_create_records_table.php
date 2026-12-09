@@ -17,7 +17,7 @@ return new class extends Migration
             Schema::create('records', function (Blueprint $table) {
                 $table->integer('id', true);
                 $table->string('callsid')->index('idx_records_callsid');
-                $table->timestamp('start_time')->nullable();
+                $table->timestamp('start_time')->nullable()->index('idx_records_start_time');
                 $table->timestamp('end_time')->nullable();
                 $table->string('from_number');
                 $table->string('to_number');

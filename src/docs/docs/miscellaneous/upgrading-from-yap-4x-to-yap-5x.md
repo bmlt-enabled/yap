@@ -24,6 +24,18 @@ Yap runs database migrations from the web middleware on incoming requests (see `
 
 Do not let Twilio webhooks or operators hit the new folder until upgrade advisor checks pass. The first HTTP request may modify your database when safe migrations are pending.
 
+### One-time database upgrade for older installs
+
+Databases that started before Yap 4.0 (or were created by hand) can have tables in the `latin1` character set, the MyISAM engine, a different `utf8mb4` collation, or missing indexes. Fresh installs never do. Joins between such tables can't use their indexes, so the voicemail list, **Restore hidden voicemails** and reports can be slow enough to time out, and two different `utf8mb4` collations can fail with "Illegal mix of collations".
+
+The automatic migrations don't fix this, because converting a table rewrites all of it and blocks writes to it while it runs; an incoming call should never wait for that. Yap keeps working on the old tables until you upgrade them:
+
+1. After the upgrade, sign in as a top-level admin and open **System Health**. The upgrade advisor shows a **Database schema** warning and the **Database Upgrade** card lists the tables that need it, with their approximate size.
+2. Pick a quiet time for the helpline. While a table is rewritten, calls that write to it (call records, voicemail, reports events) wait.
+3. Click **Upgrade database** and keep the page open. It upgrades one table at a time and shows progress.
+
+How long it takes depends on the server. In testing, 240,000 call events (`records_events`, about 30 MB) took 2 seconds on a fast server, and all tables together under 3 seconds; allow a minute or two on slow shared hosting. A second run does nothing. Developers can run the same step with `php artisan migrate`.
+
 ### Upgrade procedure (summary)
 
 1. Create a new folder with the Yap 5.0 code.
@@ -208,6 +220,6 @@ Open the upgrade advisor:
 https://your-yap-host/api/v1/upgrade
 ```
 
-Or review **System Health** in the admin portal after login.
+Or review **System Health** in the admin portal after login. If it shows a **Database Upgrade** card with tables to upgrade, run it at a quiet time (see [One-time database upgrade for older installs](#one-time-database-upgrade-for-older-installs)).
 
 Confirm all upgrade advisor checks pass, Twilio webhooks validate, and the admin UI loads. Place a test call through your full IVR path (including gender routing, if enabled) before reopening traffic.

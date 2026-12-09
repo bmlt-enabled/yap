@@ -16,8 +16,14 @@ class DatabaseMigrations
     /**
      * Update this when adding a new migration so the middleware knows the schema
      * is current and can skip calling Artisan on every request.
+     *
+     * Name the newest migration the middleware runs itself, never one in
+     * DatabaseMigrationService::ADMIN_MIGRATIONS: an admin migration can stay
+     * pending until an admin runs it from System Health, and naming it here
+     * would send every request through the migration lock until then.
+     * DatabaseMigrationsTest checks this.
      */
-    private const LATEST_MIGRATION = '2026_11_07_000000_create_webhook_failures_table';
+    public const LATEST_MIGRATION = '2026_11_07_000000_create_webhook_failures_table';
 
     private const MIGRATION_LOCK_NAME = 'yap-db-migrations';
 

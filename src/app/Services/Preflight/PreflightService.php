@@ -2,6 +2,7 @@
 
 namespace App\Services\Preflight;
 
+use App\Services\LegacySchemaService;
 use App\Services\SettingsService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -17,6 +18,7 @@ class PreflightService
 
     public function __construct(
         private SettingsService $settings,
+        private LegacySchemaService $legacySchema = new LegacySchemaService(),
     ) {
     }
 
@@ -93,7 +95,38 @@ class PreflightService
             $this->checkDuplicateUsernames(),
             $this->checkEmptyUsernames(),
             $this->checkUsersSchema(),
+            $this->checkLegacySchema(),
         ];
+    }
+
+    /**
+     * Tables from before Laravel that still need the one-time upgrade on
+     * System Health (bmlt-enabled/yap#1709). Not blocking: the app works on
+     * the old schema, only more slowly.
+     */
+    private function checkLegacySchema(): PreflightCheck
+    {
+        $plan = $this->legacySchema->plan();
+
+        if ($plan === []) {
+            return PreflightCheck::pass(
+                'database_schema',
+                'Database schema',
+                'Every table has the engine, character set and indexes of a fresh install.',
+                false,
+            );
+        }
+
+        return PreflightCheck::warn(
+            'database_schema',
+            'Database schema',
+            sprintf(
+                '%d table(s) need the one-time database upgrade (%s). Until then the voicemail list and reports can be slow.',
+                count($plan),
+                implode(', ', array_column($plan, 'table'))
+            ),
+            'Sign in as a top-level admin, open System Health and click Upgrade database. Run it when the helpline is quiet: calls wait while a large table is converted.',
+        );
     }
 
     private function checkDuplicateUsernames(): PreflightCheck
