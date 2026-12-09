@@ -1429,11 +1429,18 @@ function restoreHiddenVoicemails(serviceBodyId, hiddenCount)
             data: {
                 "service_body_id": serviceBodyId
             },
-            complete: function (res) {
-                if (res.status >= 200 && res.status < 300) {
-                    var restored = (res.responseJSON && res.responseJSON.restored) || 0;
-                    location.href = "voicemail?service_body_id=" + encodeURIComponent(serviceBodyId)
-                        + "&restored=" + encodeURIComponent(restored);
+            complete: function (res, textStatus) {
+                var page = "voicemail?service_body_id=" + encodeURIComponent(serviceBodyId);
+                if (res.status >= 200 && res.status < 300 && res.responseJSON) {
+                    var restored = res.responseJSON.restored || 0;
+                    location.href = page + "&restored=" + encodeURIComponent(restored);
+                    return;
+                }
+                // A timeout or a reply without JSON doesn't mean the restore
+                // failed: the server may still have finished it. Reload so the
+                // page shows the real list and hidden count (#1708).
+                if (textStatus === "timeout" || res.status === 0 || (res.status >= 200 && res.status < 300)) {
+                    location.href = page;
                     return;
                 }
                 var message = (res.responseJSON && res.responseJSON.error) || "Error restoring hidden voicemails";
@@ -1465,42 +1472,83 @@ function deleteSelectedVoicemails()
         return false;
     }
 
+    var callsids = selected.map(function (row) {
+        return row.callsid;
+    });
+
     spinnerDialog(true, "Deleting selected voicemails...", function () {
-        $.ajax({
-            async: false,
-            type: "POST",
-            url: "../api/v1/voicemail/delete",
-            data: {
-                "callsids": selected.map(function (row) {
-                    return row.callsid;
-                })
-            },
-            complete: function (res) {
-                if (res.status >= 200 && res.status < 300) {
-                    var failed = (res.responseJSON && res.responseJSON.failed) || [];
-                    if (failed.length === 0) {
-                        location.reload();
-                        return;
-                    }
-                    var deleted = (res.responseJSON && res.responseJSON.deleted) || [];
-                    showVoicemailDeleteError(
-                        "Deleted " + deleted.length + " voicemail(s). " + failed.length + " could not be deleted."
-                    );
-                    if (deleted.length > 0) {
-                        setTimeout(function () {
-                            location.reload();
-                        }, 2500);
-                    }
-                    return;
-                }
-                var message = res.responseJSON && res.responseJSON.error;
-                showVoicemailDeleteError(message);
-            },
-            timeout: 60000
-        });
+        deleteVoicemailBatches(callsids);
     });
 
     return false;
+}
+
+// Each voicemail is one Twilio API call on the server, so a large selection
+// sent as one request runs past the request timeout (#1708). Send it in
+// batches, one after another, and reload once at the end.
+var VOICEMAIL_DELETE_BATCH_SIZE = 25;
+
+function deleteVoicemailBatches(callsids)
+{
+    var total = callsids.length;
+    var deleted = [];
+    var failed = [];
+    var offset = 0;
+
+    function finish(errorMessage)
+    {
+        if (errorMessage) {
+            var done = deleted.length > 0 ? "Deleted " + deleted.length + " voicemail(s) before the error. " : "";
+            showVoicemailDeleteError(done + errorMessage);
+        } else if (failed.length === 0) {
+            location.reload();
+            return;
+        } else {
+            showVoicemailDeleteError(
+                "Deleted " + deleted.length + " voicemail(s). " + failed.length + " could not be deleted."
+            );
+        }
+        if (deleted.length > 0) {
+            setTimeout(function () {
+                location.reload();
+            }, 2500);
+        }
+    }
+
+    function next()
+    {
+        if (offset >= total) {
+            finish(null);
+            return;
+        }
+
+        var batch = callsids.slice(offset, offset + VOICEMAIL_DELETE_BATCH_SIZE);
+        if (total > VOICEMAIL_DELETE_BATCH_SIZE) {
+            $("#spinnerDialogText").text("Deleting " + Math.min(offset + batch.length, total) + " of " + total + "...");
+        }
+
+        $.ajax({
+            type: "POST",
+            url: "../api/v1/voicemail/delete",
+            data: {
+                "callsids": batch
+            },
+            complete: function (res) {
+                if (res.status >= 200 && res.status < 300 && res.responseJSON) {
+                    deleted = deleted.concat(res.responseJSON.deleted || []);
+                    failed = failed.concat(res.responseJSON.failed || []);
+                    offset += batch.length;
+                    next();
+                    return;
+                }
+                var message = (res.responseJSON && res.responseJSON.error) || "Error deleting voicemails";
+                finish(message);
+            },
+            timeout: 60000
+        });
+    }
+
+    next();
 }
 
 function groupsPage()

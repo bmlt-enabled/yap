@@ -30,12 +30,22 @@ class VoicemailRepository
     }
 
     /**
+     * How many callsids go into one whereIn() against event_status.
+     */
+    private const CALLSID_CHUNK_SIZE = 500;
+
+    /**
      * Voicemails of this service body that were only hidden from the admin
      * list, so their recordings may still be in Twilio.
      */
     public function hiddenCount(int $service_body_id): int
     {
-        return $this->hiddenEvents($service_body_id)->count();
+        $count = 0;
+        foreach (array_chunk($this->voicemailCallsids($service_body_id), self::CALLSID_CHUNK_SIZE) as $chunk) {
+            $count += $this->hiddenStatuses($chunk)->count();
+        }
+
+        return $count;
     }
 
     /**
@@ -44,43 +54,62 @@ class VoicemailRepository
      * VOICEMAIL_DELETED rows of voicemail events: voicemails whose recording
      * was deleted (VOICEMAIL_RECORDING_DELETED) stay hidden. Returns how many
      * voicemails came back.
+     *
+     * Never compares callsid across records_events and event_status in SQL:
+     * on installs whose records_events is still latin1 (the pre-Laravel
+     * schema) and event_status is utf8mb4, MySQL converts every
+     * records_events.callsid and can't use its index, which on a large table
+     * runs past the admin page's request timeout (#1708). The callsids are
+     * read through the service_body_id index instead, and matched against
+     * the small event_status table as literal values, in chunks.
      */
     public function restoreHidden(int $service_body_id): int
     {
-        return DB::transaction(function () use ($service_body_id) {
-            $count = $this->hiddenEvents($service_body_id)->count();
-            if ($count === 0) {
-                return 0;
+        $callsids = $this->voicemailCallsids($service_body_id);
+        if (count($callsids) === 0) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($callsids) {
+            $restored = 0;
+            foreach (array_chunk($callsids, self::CALLSID_CHUNK_SIZE) as $chunk) {
+                $restored += $this->hiddenStatuses($chunk)->delete();
             }
 
-            EventStatus::query()
-                ->where('event_id', EventId::VOICEMAIL)
-                ->where('status', EventStatusId::VOICEMAIL_DELETED)
-                ->whereIn(
-                    'callsid',
-                    RecordEvent::query()
-                        ->select('callsid')
-                        ->where('event_id', EventId::VOICEMAIL)
-                        ->where('service_body_id', $service_body_id)
-                )
-                ->delete();
-
-            return $count;
+            return $restored;
         });
     }
 
-    private function hiddenEvents(int $service_body_id)
+    /**
+     * The distinct callsids of this service body's voicemail events.
+     *
+     * @return string[]
+     */
+    private function voicemailCallsids(int $service_body_id): array
     {
         return RecordEvent::query()
-            ->where('event_id', EventId::VOICEMAIL)
             ->where('service_body_id', $service_body_id)
-            ->whereExists(function ($query) {
-                $query->select(DB::raw(1))
-                    ->from('event_status')
-                    ->whereColumn('event_status.callsid', 'records_events.callsid')
-                    ->where('event_status.event_id', EventId::VOICEMAIL)
-                    ->where('event_status.status', EventStatusId::VOICEMAIL_DELETED);
-            });
+            ->where('event_id', EventId::VOICEMAIL)
+            ->whereNotNull('callsid')
+            ->distinct()
+            ->pluck('callsid')
+            ->map(fn ($callsid) => (string) $callsid)
+            ->filter(fn ($callsid) => $callsid !== '')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The VOICEMAIL_DELETED status rows of voicemail events for these callsids.
+     *
+     * @param string[] $callsids
+     */
+    private function hiddenStatuses(array $callsids)
+    {
+        return EventStatus::query()
+            ->where('event_id', EventId::VOICEMAIL)
+            ->where('status', EventStatusId::VOICEMAIL_DELETED)
+            ->whereIn('callsid', $callsids);
     }
 
     /**
