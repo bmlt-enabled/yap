@@ -164,7 +164,78 @@ final class UpgradeCheck
         $this->checkConfig($before, $base, $token);
         $this->checkReports($before, $base, $token);
         $this->checkVoicemail($before, $base, $token);
+
+        // The one-time schema upgrade an admin runs from System Health
+        // (#1709). Everything above ran on the 4.5.3 tables; run the reports
+        // and voicemail checks again on the upgraded ones.
+        if ($this->checkSchemaUpgrade($base, $token, $packageDir)) {
+            $this->checkTablesKept($before);
+            $this->checkReports($before, $base, $token);
+            $this->checkVoicemail($before, $base, $token);
+        }
         $this->finish($packageDir);
+    }
+
+    /**
+     * Admin migrations (DatabaseMigrationService::ADMIN_MIGRATIONS) are never
+     * run by the request middleware while they have work to do; an admin runs
+     * them from System Health. Read the list from the package itself.
+     *
+     * @return list<string>
+     */
+    private function adminMigrations(string $packageDir): array
+    {
+        $source = @file_get_contents(rtrim($packageDir, '/') . '/app/Services/DatabaseMigrationService.php');
+        if ($source === false || !preg_match('/ADMIN_MIGRATIONS\s*=\s*\[(.*?)\]/s', $source, $m)) {
+            return [];
+        }
+        preg_match_all("/'([^']+)'/", $m[1], $names);
+        return $names[1];
+    }
+
+    private function checkSchemaUpgrade(string $base, string $token, string $packageDir): bool
+    {
+        $this->section('one-time database upgrade from System Health');
+        $status = $this->request('GET', "$base/api/v1/databaseSchema", $token);
+        if ($status['status'] === 404) {
+            $this->pass('no database upgrade in this package');
+            return false;
+        }
+        $this->expect($status['status'] === 200, "GET /api/v1/databaseSchema -> {$status['status']}");
+        $tables = array_column($status['json']['tables'] ?? [], 'table');
+        // The 4.5.3 schema lacks the indexes 5.0 adds, so there is always work.
+        $this->expect(($status['json']['pending'] ?? false) === true, 'the 4.5.3 schema needs the upgrade (' . implode(', ', $tables) . ')');
+
+        foreach ($tables as $table) {
+            $r = $this->request('POST', "$base/api/v1/databaseSchema/upgrade", $token, ['table' => $table]);
+            $this->expect(
+                $r['status'] === 200 && ($r['json']['failed'] ?? null) === [],
+                "upgrade $table -> {$r['status']}",
+                $r['status'] === 200 ? ($r['json']['failed'] ?? null) : substr($r['body'], 0, 500)
+            );
+        }
+
+        $after = $this->request('GET', "$base/api/v1/databaseSchema", $token);
+        $this->expect(
+            ($after['json']['pending'] ?? true) === false,
+            'nothing is left to upgrade',
+            $after['json']['tables'] ?? $after['body']
+        );
+        foreach ($this->adminMigrations($packageDir) as $migration) {
+            $this->expect(in_array($migration, $this->migrationsRan(), true), "admin migration $migration is recorded");
+        }
+
+        $again = $this->request('POST', "$base/api/v1/databaseSchema/upgrade", $token);
+        $this->expect(
+            $again['status'] === 200 && ($again['json']['upgraded'] ?? null) === [],
+            'a second run changes nothing'
+        );
+
+        $bad = $this->pdo->query("SELECT t.table_name FROM information_schema.tables t
+            WHERE t.table_schema = DATABASE() AND t.table_type = 'BASE TABLE'
+              AND (t.engine <> 'InnoDB' OR t.table_collation <> 'utf8mb4_unicode_ci')")->fetchAll(PDO::FETCH_COLUMN);
+        $this->expect($bad === [], 'every table is InnoDB and utf8mb4_unicode_ci', $bad);
+        return true;
     }
 
     private function checkMigrations(array $before, string $packageDir): void
@@ -176,8 +247,18 @@ final class UpgradeCheck
         );
         sort($files);
         $ran = $this->migrationsRan();
-        $missing = array_values(array_diff($files, $ran));
-        $this->expect($missing === [], 'every migration in the package ran (' . count($files) . ')', $missing);
+        $admin = $this->adminMigrations($packageDir);
+        $missing = array_values(array_diff($files, $ran, $admin));
+        $this->expect(
+            $missing === [],
+            'every automatic migration in the package ran (' . (count($files) - count($admin)) . ')',
+            $missing
+        );
+        foreach ($admin as $migration) {
+            // The 4.5.3 tables need the one-time upgrade, so the first
+            // request must leave it for an admin instead of running it.
+            $this->expect(!in_array($migration, $ran, true), "admin migration $migration waits for an admin");
+        }
         $this->expect(
             array_values(array_diff($before['migrations'], $ran)) === [],
             '4.5.3 migration rows are kept'
