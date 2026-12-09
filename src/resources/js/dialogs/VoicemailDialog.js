@@ -22,11 +22,24 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import DeleteIcon from '@mui/icons-material/Delete';
 import apiClient from '../services/api';
 
+// Each voicemail is one Twilio API call on the server, so a large selection
+// sent as one request runs past the request timeout (#1708). Delete selected
+// sends it in batches of this size, one after another.
+const DELETE_BATCH_SIZE = 25;
+
+// A proxy's gateway timeout (504, or Cloudflare's 524) or no response at all
+// doesn't mean the request failed on the server: it may still have finished.
+function mayHaveFinished(error) {
+    const status = error.response?.status;
+    return !error.response || status === 504 || status === 524;
+}
+
 export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName }) {
     const [voicemails, setVoicemails] = useState([]);
     const [selected, setSelected] = useState([]);
     const [hiddenCount, setHiddenCount] = useState(0);
     const [restoring, setRestoring] = useState(false);
+    const [deleteProgress, setDeleteProgress] = useState(null);
     const [loading, setLoading] = useState(true);
     const [alert, setAlert] = useState({ show: false, message: '', severity: 'success' });
 
@@ -81,34 +94,51 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
         if (!window.confirm(`Permanently delete ${selected.length} voicemail ${noun} from Twilio? This cannot be undone.`)) {
             return;
         }
-        try {
-            const response = await apiClient.post(`/api/v1/voicemail/delete?serviceBodyId=${serviceBodyId}`, {
-                callsids: selected
-            });
-            const failed = response.data.failed || [];
-            const deleted = response.data.deleted || [];
-            if (failed.length === 0) {
-                setAlert({
-                    show: true,
-                    message: 'Voicemail recordings permanently deleted from Twilio',
-                    severity: 'success'
+        const callsids = selected.slice();
+        const total = callsids.length;
+        const deleted = [];
+        const failed = [];
+        let errorMessage = null;
+        setDeleteProgress({ done: 0, total });
+        for (let offset = 0; offset < total; offset += DELETE_BATCH_SIZE) {
+            const batch = callsids.slice(offset, offset + DELETE_BATCH_SIZE);
+            try {
+                const response = await apiClient.post(`/api/v1/voicemail/delete?serviceBodyId=${serviceBodyId}`, {
+                    callsids: batch
                 });
-            } else {
-                setAlert({
-                    show: true,
-                    message: `Deleted ${deleted.length} voicemail(s). ${failed.length} could not be deleted.`,
-                    severity: 'error'
-                });
+                if (!response.data || typeof response.data !== 'object') {
+                    throw new Error('No JSON in the delete response');
+                }
+                deleted.push(...(response.data.deleted || []));
+                failed.push(...(response.data.failed || []));
+                setDeleteProgress({ done: Math.min(offset + batch.length, total), total });
+            } catch (error) {
+                console.error('Error deleting voicemails:', error);
+                errorMessage = error.response?.data?.message || 'Error deleting voicemails';
+                break;
             }
-            fetchVoicemails();
-        } catch (error) {
-            console.error('Error deleting voicemails:', error);
+        }
+        setDeleteProgress(null);
+
+        if (errorMessage) {
+            const done = deleted.length > 0 ? `Deleted ${deleted.length} voicemail(s) before the error. ` : '';
+            setAlert({ show: true, message: done + errorMessage, severity: 'error' });
+        } else if (failed.length === 0) {
             setAlert({
                 show: true,
-                message: error.response?.data?.message || 'Error deleting voicemail',
+                message: 'Voicemail recordings permanently deleted from Twilio',
+                severity: 'success'
+            });
+        } else {
+            setAlert({
+                show: true,
+                message: `Deleted ${deleted.length} voicemail(s). ${failed.length} could not be deleted.`,
                 severity: 'error'
             });
         }
+        // Reload once at the end: a batch that errored may still have
+        // deleted some voicemails on the server.
+        fetchVoicemails();
     };
 
     const handleRestoreHidden = async () => {
@@ -119,6 +149,16 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
         setRestoring(true);
         try {
             const response = await apiClient.post(`/api/v1/voicemail/restore?serviceBodyId=${serviceBodyId}`);
+            if (!response.data || typeof response.data !== 'object') {
+                // A reply without JSON doesn't mean the restore failed.
+                setAlert({
+                    show: true,
+                    message: 'The restore did not report back. The list below has been reloaded to show what was restored.',
+                    severity: 'warning'
+                });
+                fetchVoicemails();
+                return;
+            }
             const restored = response.data.restored || 0;
             setHiddenCount(0);
             setAlert({
@@ -129,6 +169,17 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
             fetchVoicemails();
         } catch (error) {
             console.error('Error restoring hidden voicemails:', error);
+            if (mayHaveFinished(error)) {
+                // The server may still have finished the restore (#1708):
+                // reload the list and hidden count instead of only an error.
+                setAlert({
+                    show: true,
+                    message: 'The restore took too long to answer. The list below has been reloaded to show what was restored; if voicemails are still hidden, try again.',
+                    severity: 'warning'
+                });
+                fetchVoicemails();
+                return;
+            }
             setAlert({
                 show: true,
                 message: error.response?.data?.message || 'Error restoring hidden voicemails',
@@ -210,12 +261,23 @@ export function VoicemailDialog({ open, onClose, serviceBodyId, serviceBodyName 
                 <Button
                     variant="contained"
                     color="error"
-                    disabled={selected.length === 0}
+                    disabled={selected.length === 0 || deleteProgress !== null}
                     onClick={handleDeleteSelected}
                     sx={{ mb: 2 }}
                 >
                     Delete selected
                 </Button>
+                {deleteProgress !== null && (
+                    <Typography
+                        component="span"
+                        variant="body2"
+                        color="text.secondary"
+                        role="status"
+                        sx={{ ml: 2 }}
+                    >
+                        {`Deleting ${deleteProgress.done} of ${deleteProgress.total}...`}
+                    </Typography>
+                )}
                 <TableContainer component={Paper}>
                     <Table size="small">
                         <TableHead>
