@@ -144,3 +144,71 @@ test.describe('Voicemail', () => {
     await expect(dialog.getByText('No voicemails found')).toBeVisible();
   });
 });
+
+// These mock the voicemail API, so they leave the seeded database alone.
+test.describe('Voicemail timeouts on large service bodies (#1708)', () => {
+  function fakeVoicemails(count) {
+    return Array.from({ length: count }, (_, i) => ({
+      callsid: `CAbatch${String(i).padStart(27, '0')}`,
+      pin: null,
+      from_number: '+15551110000',
+      to_number: '+15552220000',
+      event_time: '2026-12-08T12:00:00Z',
+      meta: null,
+    }));
+  }
+
+  test('Delete selected sends the selection in batches of 25', async ({ authenticatedPage: page }) => {
+    let voicemails = fakeVoicemails(60);
+    await page.route('**/api/v1/voicemail?*', (route) => route.fulfill({
+      json: { data: voicemails, hidden_count: 0 },
+    }));
+    const batches = [];
+    let releaseLastBatch;
+    const lastBatchHeld = new Promise((resolve) => { releaseLastBatch = resolve; });
+    await page.route('**/api/v1/voicemail/delete?*', async (route) => {
+      const { callsids } = route.request().postDataJSON();
+      batches.push(callsids);
+      if (batches.length === 3) {
+        await lastBatchHeld;
+      }
+      voicemails = voicemails.filter((v) => !callsids.includes(v.callsid));
+      await route.fulfill({ json: { deleted: callsids, failed: [] } });
+    });
+
+    const dialog = await openVoicemail(page);
+    await dialog.getByRole('checkbox', { name: 'Select all voicemails' }).check();
+    page.once('dialog', (confirm) => confirm.accept());
+    await dialog.getByRole('button', { name: 'Delete selected' }).click();
+
+    await expect(dialog.getByRole('status')).toHaveText('Deleting 50 of 60...');
+    await expect(dialog.getByRole('button', { name: 'Delete selected' })).toBeDisabled();
+    releaseLastBatch();
+
+    await expect(dialog.getByRole('alert')).toContainText('Voicemail recordings permanently deleted from Twilio');
+    await expect(dialog.getByText('No voicemails found')).toBeVisible();
+    expect(batches.map((b) => b.length)).toEqual([25, 25, 10]);
+    expect(new Set(batches.flat()).size).toBe(60);
+  });
+
+  test('a restore that times out reloads the list instead of only failing', async ({ authenticatedPage: page }) => {
+    let restored = false;
+    const hidden = fakeVoicemails(1);
+    await page.route('**/api/v1/voicemail?*', (route) => route.fulfill({
+      json: restored ? { data: hidden, hidden_count: 0 } : { data: [], hidden_count: 1 },
+    }));
+    await page.route('**/api/v1/voicemail/restore?*', (route) => {
+      // The server finished the restore, but the proxy gave up waiting.
+      restored = true;
+      return route.fulfill({ status: 504, body: 'Gateway Timeout' });
+    });
+
+    const dialog = await openVoicemail(page);
+    page.once('dialog', (confirm) => confirm.accept());
+    await dialog.getByRole('button', { name: 'Restore hidden voicemails' }).click();
+
+    await expect(dialog.getByRole('alert').filter({ hasText: 'The restore took too long to answer' })).toBeVisible();
+    await expect(voicemailRow(dialog, hidden[0])).toHaveCount(1);
+    await expect(dialog.getByRole('button', { name: 'Restore hidden voicemails' })).toHaveCount(0);
+  });
+});
