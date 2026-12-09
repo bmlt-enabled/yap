@@ -21,6 +21,8 @@ return new class extends Migration
                 $table->integer('event_id')->nullable();
                 $table->timestamps();
 
+                $table->index(['callsid', 'event_id'], 'idx_event_status_callsid_event_id');
+
                 //$table->primary(['id']);
             });
         }

@@ -18,6 +18,7 @@ import {
 } from "@mui/icons-material";
 import apiClient from "../services/api";
 import UpgradeChecksList from "../components/UpgradeChecksList";
+import DatabaseSchemaCard from "../components/DatabaseSchemaCard";
 import WebhookFailuresCard from "../components/WebhookFailuresCard";
 import { useLocalization } from "../contexts/LocalizationContext";
 
@@ -109,6 +110,8 @@ export default function SystemHealth() {
                     {getWord('refresh') || 'Refresh'}
                 </Button>
             </Stack>
+
+            <DatabaseSchemaCard refreshKey={refreshKey} />
 
             <WebhookFailuresCard refreshKey={refreshKey} />
 

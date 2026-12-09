@@ -15,9 +15,9 @@ return new class extends Migration
     {
         if (!Schema::hasTable('sessions')) {
             Schema::create('sessions', function (Blueprint $table) {
-                $table->string('callsid');
+                $table->string('callsid')->index('idx_sessions_callsid');
                 $table->timestamp('timestamp')->useCurrent();
-                $table->integer('pin');
+                $table->integer('pin')->index('idx_sessions_pin');
             });
         }
     }

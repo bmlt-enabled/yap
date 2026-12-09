@@ -67,6 +67,7 @@ test.describe('Dashboard and System Health', () => {
     await expect(checkItem(page, 'Twilio signature bypass')).toContainText('warn');
     await expect(checkItem(page, 'MySQL version')).toContainText('pass');
     await expect(checkItem(page, 'Users table schema')).toContainText('pass');
+    await expect(checkItem(page, 'Database schema')).toContainText('pass');
 
     // Twilio compliance checks are appended once the Twilio credentials work.
     // The fake Twilio API has no account/Trust Hub/messaging resources, so
@@ -76,6 +77,17 @@ test.describe('Dashboard and System Health', () => {
     }
     await expect(checkItem(page, 'Twilio account type')).toContainText('Unable to verify account type');
     await expect(checkItem(page, 'Toll-free verification')).toContainText('No toll-free phone numbers are configured.');
+  });
+
+  test('system health shows the database needs no upgrade', async ({ authenticatedPage: page }) => {
+    // The e2e database is a fresh install, so the one-time upgrade for old
+    // installs (#1709) has nothing to do and offers no button.
+    await page.getByRole('link', { name: 'System Health', exact: true }).click();
+    await page.waitForURL('**/systemHealth');
+
+    await expect(page.getByText('Database Upgrade')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Every table matches a fresh install. Nothing to upgrade.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Upgrade database' })).toHaveCount(0);
   });
 
   test('system health refresh re-runs the upgrade advisor', async ({ authenticatedPage: page }) => {

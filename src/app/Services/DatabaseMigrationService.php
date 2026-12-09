@@ -15,9 +15,22 @@ class DatabaseMigrationService
      */
     public const DESTRUCTIVE_MIGRATIONS = [];
 
+    /**
+     * Migration basenames an admin runs from System Health because they can
+     * hold table locks for minutes on a large database. Unlike destructive
+     * migrations they don't block requests: the app works on the old schema
+     * until they run. The middleware runs one itself only when it has nothing
+     * to do (a fresh install), so it gets recorded.
+     *
+     * @var list<string>
+     */
+    public const ADMIN_MIGRATIONS = [
+        '2026_12_08_000000_upgrade_legacy_schema',
+    ];
+
     private Migrator $migrator;
 
-    public function __construct(Migrator $migrator)
+    public function __construct(Migrator $migrator, private LegacySchemaService $legacySchema)
     {
         $this->migrator = $migrator;
     }
@@ -42,8 +55,34 @@ class DatabaseMigrationService
     {
         return array_values(array_diff(
             $this->pendingMigrationNames(),
-            self::DESTRUCTIVE_MIGRATIONS
+            self::DESTRUCTIVE_MIGRATIONS,
+            self::ADMIN_MIGRATIONS
         ));
+    }
+
+    public function pendingAdminMigrationNames(): array
+    {
+        return array_values(array_intersect(
+            $this->pendingMigrationNames(),
+            self::ADMIN_MIGRATIONS
+        ));
+    }
+
+    /**
+     * Record pending admin migrations once the schema needs nothing from them,
+     * so a fresh install, or an install an admin just upgraded, isn't left with
+     * one pending forever. Running one then changes nothing.
+     */
+    public function recordAdminMigrationsIfUpToDate(): void
+    {
+        $pending = $this->pendingAdminMigrationNames();
+        if (empty($pending) || !$this->legacySchema->isUpToDate()) {
+            return;
+        }
+
+        foreach ($pending as $migration) {
+            $this->migrator->run([$this->migrationFile($migration)], ['force' => true]);
+        }
     }
 
     /**
@@ -51,16 +90,17 @@ class DatabaseMigrationService
      */
     public function runSafePendingMigrations(): void
     {
-        $safe = $this->pendingSafeMigrationNames();
-        if (empty($safe)) {
-            return;
+        foreach ($this->pendingSafeMigrationNames() as $migration) {
+            Log::warning("Auto-running database migration: {$migration}");
+            $this->migrator->run([$this->migrationFile($migration)], ['force' => true]);
         }
 
-        foreach ($safe as $migration) {
-            Log::warning("Auto-running database migration: {$migration}");
-            $path = $this->migrationPath() . DIRECTORY_SEPARATOR . $migration . '.php';
-            $this->migrator->run([$path], ['force' => true]);
-        }
+        $this->recordAdminMigrationsIfUpToDate();
+    }
+
+    private function migrationFile(string $migration): string
+    {
+        return $this->migrationPath() . DIRECTORY_SEPARATOR . $migration . '.php';
     }
 
     private function migrationPath(): string
