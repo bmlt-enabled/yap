@@ -500,6 +500,57 @@ test('restore puts back only this service body\'s hidden voicemails', function (
         ->assertExactJson(['restored' => 0]);
 });
 
+test('restore handles more hidden voicemails than fit in one chunk', function () {
+    voicemailAdmin();
+    $now = Carbon::now();
+    $events = [];
+    $statuses = [];
+    // More than the repository's 500-callsid chunk, so restore spans chunks.
+    for ($i = 0; $i < 1203; $i++) {
+        $callsid = sprintf('CAmm%030d', $i);
+        $events[] = [
+            'callsid' => $callsid,
+            'event_time' => $now,
+            'event_id' => EventId::VOICEMAIL,
+            'service_body_id' => 44,
+            'meta' => json_encode(['url' => null]),
+        ];
+        // Every third one stays visible.
+        if ($i % 3 !== 0) {
+            $statuses[] = [
+                'callsid' => $callsid,
+                'event_id' => EventId::VOICEMAIL,
+                'status' => EventStatusId::VOICEMAIL_DELETED,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+    }
+    foreach (array_chunk($events, 200) as $chunk) {
+        RecordEvent::insert($chunk);
+    }
+    foreach (array_chunk($statuses, 200) as $chunk) {
+        EventStatus::insert($chunk);
+    }
+    // A duplicate voicemail event for a hidden call is counted once.
+    insertVoicemailEvent(sprintf('CAmm%030d', 1));
+    // Another service body's hidden voicemail stays hidden.
+    $otherBody = 'CAmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm9';
+    insertVoicemailEvent($otherBody, 55);
+    hideVoicemail($otherBody);
+
+    expect((new VoicemailRepository())->hiddenCount(44))->toBe(802);
+
+    $this->post('/api/v1/voicemail/restore', ['service_body_id' => 44])
+        ->assertStatus(200)
+        ->assertExactJson(['restored' => 802]);
+
+    expect((new VoicemailRepository())->hiddenCount(44))->toBe(0);
+    expect(EventStatus::where('event_id', EventId::VOICEMAIL)->count())->toBe(1);
+    expect((int) EventStatus::where('callsid', $otherBody)->value('status'))
+        ->toBe(EventStatusId::VOICEMAIL_DELETED);
+});
+
 test('a restored voicemail can be deleted for real', function () {
     voicemailAdmin();
     $callsid = 'CAkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk5';
