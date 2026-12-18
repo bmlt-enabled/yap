@@ -74,10 +74,13 @@ Whichever provider you choose:
 
 Failed lookups are written to the Laravel log (`storage/logs`) with the provider's name, for example `BMLT Geo geocoding failed: REQUEST_DENIED: ...`. Those lines don't include the caller's location or the API key.
 
-The caller's location can still reach the log in two cases, both older than BMLT Geo support:
+The caller's location can still reach the log in three cases, all older than BMLT Geo support:
 
 - **Google Maps can't be reached at all** (DNS, TLS, a firewall, a timeout). The lookup fails with an exception, and the error Laravel logs includes the request URL. That URL contains the location and your Google key. BMLT Geo connection failures are caught and logged without either.
 - **Web chat** logs the location a visitor typed when a lookup throws an error, which in practice also means Google Maps couldn't be reached.
+- **A voice meeting search that finds no meetings, or fails,** logs the request URL at debug level, before sending the caller to the helpline fallback. That URL includes the latitude and longitude the caller's location geocoded to. Laravel's default `LOG_LEVEL` is `debug`, so this line is written unless you set `LOG_LEVEL=info` (or higher) in `src/.env`.
+
+If the time zone lookup fails during a voice meeting search, Yap doesn't guess the time zone: the search fails and the caller is sent to the helpline fallback, as with any other failed search.
 
 System Health shows these messages for BMLT Geo:
 
