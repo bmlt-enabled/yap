@@ -208,9 +208,10 @@ test('BMLT Geo errors become a status and message that say what to do', function
     'unapproved account' => [fn () => Http::response(['message' => 'Your account has not been approved yet.'], 403), 'REQUEST_DENIED', 'A BMLT Geo admin approves new accounts by hand'],
     'bad request' => [fn () => Http::response(['message' => 'The selected region is invalid.'], 422), 'INVALID_REQUEST', 'HTTP 422: The selected region is invalid.'],
     'rate limited' => [fn () => Http::response(['message' => 'Too many requests.'], 429, ['Retry-After' => '42']), 'OVER_QUERY_LIMIT', 'Try again in 42 seconds.'],
-    'upstream quota' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding quota exceeded. Please retry later.'], 503, ['Retry-After' => '60']), 'OVER_QUERY_LIMIT', 'Upstream geocoding quota exceeded'],
+    'upstream quota' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding quota exceeded. Please retry later.'], 503, ['Retry-After' => '60']), 'OVER_QUERY_LIMIT', 'BMLT Geo is temporarily unavailable (HTTP 503: Upstream geocoding quota exceeded. Please retry later.). Try again in 60 seconds.'],
+    'lookup already in progress' => [fn () => Http::response(['status' => 'error', 'reason' => 'Geocoding this request is already in progress. Please retry shortly.'], 503, ['Retry-After' => '1']), 'OVER_QUERY_LIMIT', 'BMLT Geo is temporarily unavailable (HTTP 503: Geocoding this request is already in progress. Please retry shortly.). Try again in 1 seconds.'],
     'upstream error' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding service error: UNKNOWN_ERROR'], 502), 'UNKNOWN_ERROR', 'BMLT Geo returned HTTP 502: Upstream geocoding service error'],
-    'not JSON' => [fn () => Http::response('<html>gateway</html>', 200), 'UNKNOWN_ERROR', 'not JSON'],
+    'not JSON' => [fn () => Http::response('<html>gateway</html>', 200), 'UNREADABLE_RESPONSE', 'not JSON'],
 ]);
 
 test('an unreachable BMLT Geo is reported, not thrown', function () {

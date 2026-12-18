@@ -875,3 +875,41 @@ test('meeting search with say links', function ($method) {
             '</Response>',
         ], false);
 })->with(['GET', 'POST']);
+
+test('meeting search keeps going in the server time zone when the time zone lookup fails', function () {
+    $settingsService = new SettingsService();
+    app()->instance(SettingsService::class, $settingsService);
+    app()->instance(TwilioService::class, $this->twilioService);
+    $this->twilioService->shouldReceive("client")->withArgs([])->andReturn($this->twilioClient);
+    $this->twilioService->shouldReceive("settings")->andReturn($settingsService);
+
+    // What either provider returns for a rejected key, an unreachable service
+    // and so on: a status and a message, but no timeZoneId. This used to end
+    // the call with an ErrorException from date_default_timezone_set(null).
+    $timezoneService = mock(TimeZoneService::class)->makePartial();
+    $timezoneService->shouldReceive('getTimeZoneForCoordinates')
+        ->withArgs([$this->latitude, $this->longitude])
+        ->once()
+        ->andReturn((object) ['status' => 'REQUEST_DENIED', 'errorMessage' => 'BMLT Geo refused the API key (HTTP 403).']);
+    app()->instance(TimeZoneService::class, $timezoneService);
+
+    $messageListMock = mock('\Twilio\Rest\Api\V2010\Account\MessageList');
+    $messageListMock->shouldReceive('create')->zeroOrMoreTimes();
+    $this->twilioClient->messages = $messageListMock;
+
+    date_default_timezone_set('America/Denver');
+
+    $response = $this->call('GET', '/meeting-search.php', [
+        'Latitude' => $this->latitude,
+        'Longitude' => $this->longitude,
+        'To' => $this->to,
+        'From' => $this->from,
+        'Timestamp' => '2024-02-19 00:00:00',
+    ]);
+
+    $response
+        ->assertStatus(200)
+        ->assertSee('meeting information found, listing the top 5 results', false);
+    // The server's own time zone was left in place.
+    expect(date_default_timezone_get())->toBe('America/Denver');
+});

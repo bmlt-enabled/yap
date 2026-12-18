@@ -18,6 +18,14 @@ namespace App\Services\Geo;
 interface GeoProvider
 {
     /**
+     * The `status` of an answer whose body could not be read as JSON (an HTML
+     * error page from a proxy or firewall, an empty 502). Not a Google status:
+     * Google always answers in JSON, so this means the request never reached
+     * it, and System Health fails on it.
+     */
+    public const STATUS_UNREADABLE = 'UNREADABLE_RESPONSE';
+
+    /**
      * The provider's name as operators know it, for logs and System Health.
      */
     public function name(): string;
