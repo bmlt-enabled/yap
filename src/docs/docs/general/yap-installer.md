@@ -10,7 +10,7 @@ Visiting your Yap URL (for example `https://example.com/index.php` or `https://e
 
 - `title`
 - `bmlt_root_server`
-- `google_maps_api_key`
+- `google_maps_api_key` (or `bmlt_geo_api_key` with `geocoding_provider` set to `bmlt_geo`; see [Geocoding Providers](./geocoding-providers))
 - `twilio_account_sid`
 - `twilio_auth_token`
 - `mysql_hostname`

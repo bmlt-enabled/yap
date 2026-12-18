@@ -82,6 +82,18 @@ curl "https://maps.googleapis.com/maps/api/geocode/json?key=$GOOGLE_MAPS_API_KEY
   -o google/geocode-raleigh-nc.json
 ```
 
+## `bmlt-geo/` — hand-authored
+
+BMLT Geo (`geocoding_provider = bmlt_geo`) answers geocoding requests with
+Google's response body verbatim, plus a `type` (`cache`/`live`) and a `request`
+echo. So `FakeHttp` serves its geocoding answers from the `google/` files above,
+adding those two fields, keyed on the `search` parameter. Only the time zone
+answer needs its own file: `bmlt-geo/timezone.json` is Google's time zone body
+without `status`, which BMLT Geo leaves out. Its error answers (401, 403, 422,
+429, 5xx) are small JSON bodies built inline in `GeocodingProviderTest`. The
+shapes come from geo-api's `ApiController` and `RequireApiKey` middleware
+(https://github.com/bmlt-enabled/geo-api).
+
 ## `readings/` — recorded live
 
 `jft-en.html` and `spad-en.html` are the English Just for Today and Spiritual

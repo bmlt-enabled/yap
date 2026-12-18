@@ -163,7 +163,11 @@ class MeetingResultsService extends Service
     private function setTimeZoneForLatitudeAndLongitude($latitude, $longitude)
     {
         $time_zone_results = $this->timeZone->getTimeZoneForCoordinates($latitude, $longitude);
-        date_default_timezone_set($time_zone_results->timeZoneId);
+        // A failed lookup is logged by TimeZoneService; keep the server's time
+        // zone rather than failing the whole search.
+        if (!empty($time_zone_results->timeZoneId)) {
+            date_default_timezone_set($time_zone_results->timeZoneId);
+        }
     }
 
     private function isItPastTime($meeting_day, $meeting_time)
