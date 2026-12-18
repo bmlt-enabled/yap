@@ -1,0 +1,45 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// The admin UI half of the release rehearsal (#1685): e2e/rehearsal/ against
+// an install someone else started, such as the yap:rehearse staging
+// environment (docker/rehearsal/rehearse.sh). Unlike playwright.config.js it
+// starts no server, seeds nothing and never resets a database.
+//
+//   BASE_URL=http://127.0.0.1:8080 \
+//   REHEARSAL_ADMIN_USERNAME=... REHEARSAL_ADMIN_PASSWORD=... \
+//   [REHEARSAL_BMLT_USERNAME=... REHEARSAL_BMLT_PASSWORD=...] \
+//   npx playwright test -c playwright.rehearsal.config.js
+if (!process.env.BASE_URL) {
+  throw new Error('playwright.rehearsal.config.js needs BASE_URL: the install to check');
+}
+
+export default defineConfig({
+  testDir: './e2e/rehearsal',
+  fullyParallel: false,
+  forbidOnly: !!process.env.CI,
+  retries: 1,
+  workers: 1,
+  timeout: 90000,
+  expect: {
+    timeout: 20000,
+  },
+  reporter: [
+    ['list'],
+    ['junit', { outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT_FILE || 'tests/rehearsal-admin-ui.xml' }],
+  ],
+  use: {
+    baseURL: process.env.BASE_URL,
+    // Screenshots and traces of a live install show its call records, phone
+    // numbers included, and CI uploads the output directory. Opt in locally.
+    trace: process.env.REHEARSAL_SCREENSHOTS ? 'retain-on-failure' : 'off',
+    screenshot: process.env.REHEARSAL_SCREENSHOTS ? 'only-on-failure' : 'off',
+    // A free ngrok domain shows browsers an interstitial page; this skips it.
+    extraHTTPHeaders: { 'ngrok-skip-browser-warning': '1' },
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+    },
+  ],
+});

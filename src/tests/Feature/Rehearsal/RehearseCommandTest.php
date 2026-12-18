@@ -1,0 +1,366 @@
+<?php
+
+use App\Constants\VolunteerType;
+use App\Rehearsal\Robot\Robot;
+use App\Rehearsal\Telephony\Telephony;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
+use Tests\Fakes\Rehearsal\FakeRehearsalWorld;
+
+// yap:rehearse end to end against FakeRehearsalWorld, a scripted stand-in for
+// real Twilio and the rehearsal robot, and Http::fake() for the staging
+// install's admin API and Mailpit. No call is placed.
+
+const R_HELPLINE = '+15550000001';
+const R_CALLER = '+15550000002';
+const R_VOLUNTEER_MAN = '+15550000003';
+const R_VOLUNTEER_WOMAN = '+15550000004';
+const R_ADMIN_URL = 'http://staging-admin.test';
+const R_MAILPIT_URL = 'http://mailpit.test';
+
+const R_REHEARSAL_ENV = [
+    'REHEARSAL_BASE_URL' => 'https://staging.ngrok.test',
+    'REHEARSAL_ADMIN_URL' => R_ADMIN_URL,
+    'REHEARSAL_ROBOT_TOKEN' => 'robot-token-xyz',
+    'REHEARSAL_TWILIO_ACCOUNT_SID' => 'AC00000000000000000000000000000000',
+    'REHEARSAL_TWILIO_AUTH_TOKEN' => 'twilio-auth-token',
+    'REHEARSAL_HELPLINE_NUMBER' => R_HELPLINE,
+    'REHEARSAL_CALLER_NUMBER' => R_CALLER,
+    'REHEARSAL_VOLUNTEER_MALE_NUMBER' => R_VOLUNTEER_MAN,
+    'REHEARSAL_VOLUNTEER_FEMALE_NUMBER' => R_VOLUNTEER_WOMAN,
+    'REHEARSAL_ADMIN_USERNAME' => 'rehearsal-admin',
+    'REHEARSAL_ADMIN_PASSWORD' => 'admin-password',
+    'REHEARSAL_MAILPIT_URL' => R_MAILPIT_URL,
+];
+
+beforeEach(function () {
+    foreach (R_REHEARSAL_ENV as $name => $value) {
+        putenv("{$name}={$value}");
+    }
+    putenv('GITHUB_STEP_SUMMARY');
+    // Waiting a second moves the frozen clock a second.
+    Sleep::fake(true, true);
+
+    $this->world = new FakeRehearsalWorld([R_HELPLINE, R_CALLER, R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN, '+15559999999']);
+    app()->instance(Telephony::class, $this->world);
+    app()->instance(Robot::class, $this->world);
+
+    $this->reportDir = sys_get_temp_dir() . '/yap-rehearsal-test-' . uniqid();
+    $this->snapshot = $this->reportDir . '-snapshot.json';
+    $this->seeded = [];
+});
+
+afterEach(function () {
+    foreach (array_keys(R_REHEARSAL_ENV) as $name) {
+        putenv($name);
+    }
+    foreach (glob($this->reportDir . '/*') ?: [] as $file) {
+        unlink($file);
+    }
+    @rmdir($this->reportDir);
+    @unlink($this->snapshot);
+});
+
+/** The staging admin API: logins, seeding, and whatever else a test adds. */
+function fakeStaging(array $more = []): void
+{
+    Http::fake($more + [
+        R_ADMIN_URL . '/api/v1/login' => Http::response(['status' => 'success', 'token' => 'token-1', 'user' => ['username' => 'rehearsal-admin', 'is_admin' => 1]]),
+        R_ADMIN_URL . '/api/v1/callHandling*' => Http::response(['data' => []]),
+        R_ADMIN_URL . '/api/v1/volunteers*' => Http::response(['data' => []]),
+    ]);
+}
+
+function runRehearsal(array $arguments): int
+{
+    return test()->artisan('yap:rehearse', $arguments + [
+        '--report-dir' => test()->reportDir,
+        '--snapshot' => test()->snapshot,
+    ])->run();
+}
+
+function rehearsalReport(): string
+{
+    return file_get_contents(test()->reportDir . '/rehearsal-report.md');
+}
+
+/** The helpline's voice webhook as it was when a call was placed. */
+function helplineVoiceUrl(FakeRehearsalWorld $world): string
+{
+    return $world->numbers[R_HELPLINE]->fields['voiceUrl'];
+}
+
+test('--list shows every scenario and checklist row', function () {
+    $this->artisan('yap:rehearse --list')
+        ->expectsOutputToContain('helpline-volunteer')
+        ->expectsOutputToContain('admin-voicemail-reports-health')
+        ->assertSuccessful();
+});
+
+test('refuses to run, and touches nothing, unless every number is configured', function () {
+    putenv('REHEARSAL_VOLUNTEER_FEMALE_NUMBER');
+
+    $this->artisan('yap:rehearse')
+        ->expectsOutputToContain('REHEARSAL_VOLUNTEER_FEMALE_NUMBER is not set')
+        ->assertExitCode(2);
+
+    expect($this->world->numberUpdates)->toBe([])
+        ->and($this->world->resetCalled)->toBeFalse();
+});
+
+test('refuses a number listed as protected', function () {
+    putenv('REHEARSAL_PROTECTED_NUMBERS=' . R_HELPLINE);
+    try {
+        $this->artisan('yap:rehearse')->expectsOutputToContain('REHEARSAL_PROTECTED_NUMBERS')->assertExitCode(2);
+    } finally {
+        putenv('REHEARSAL_PROTECTED_NUMBERS');
+    }
+    expect($this->world->numberUpdates)->toBe([]);
+});
+
+test('blocklist: a rejected caller and an allowed one; numbers restored; report written', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(function (string $sid) use ($world) {
+        if (str_contains(urldecode(helplineVoiceUrl($world)), 'override_blocklist=' . R_CALLER)) {
+            $world->setStatus($sid, 'busy');
+        } else {
+            $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(0);
+
+    // Only the four configured numbers were ever touched, and all are back.
+    $touched = collect($world->numberUpdates)->pluck('sid')->unique()->sort()->values()->all();
+    expect($touched)->toBe(collect([R_HELPLINE, R_CALLER, R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN])->map(fn ($n) => 'PN' . md5($n))->sort()->values()->all());
+    foreach ([R_HELPLINE, R_CALLER, R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN] as $number) {
+        expect($world->numbers[$number]->fields['voiceUrl'])->toBe("https://original.example/{$number}/voice");
+    }
+    expect($world->numbers['+15559999999']->fields['voiceUrl'])->toBe('https://original.example/+15559999999/voice')
+        ->and(file_exists($this->snapshot))->toBeFalse();
+
+    $report = rehearsalReport();
+    expect($report)->toContain('| 12 | Blocklisted number rejected | ✅ pass |')
+        ->toContain('[caller] on the blocklist → call rejected (busy, 0s)')
+        ->not->toContain(R_CALLER)
+        ->not->toContain(ltrim(R_HELPLINE, '+'));
+    expect(simplexml_load_file($this->reportDir . '/rehearsal-junit.xml')->testcase[0]['name'])->toEqual('blocklist');
+});
+
+/** Staging's SMS gateway: meeting results, or "talk" → $notify volunteers. */
+function fakeSmsGateway(FakeRehearsalWorld $world, array $notify): void
+{
+    $world->onSms(function (string $from, string $to, string $body) use ($world, $notify) {
+        if ($to !== R_HELPLINE) {
+            return;
+        }
+        if (str_starts_with($body, 'talk ')) {
+            $world->text(R_HELPLINE, $from, 'Thank you and your request has been received.  A volunteer should be responding to you shortly.');
+            foreach ($notify as $volunteer) {
+                $world->text(R_HELPLINE, $volunteer, "Helpline: someone is requesting SMS help from {$from} please call or text them back.");
+            }
+
+            return;
+        }
+        $world->text(R_HELPLINE, $from, "Geneva Group Tuesday 7:00 PM 123 Main St, Geneva, NY");
+        $world->text(R_HELPLINE, $from, "Lakeside Wednesday 8:00 PM 9 Lake Rd, Geneva, NY");
+    });
+}
+
+test('sms-meeting-search: results by zip and city, and "talk <zip>" texts only the SMS volunteer', function () {
+    fakeStaging();
+    fakeSmsGateway($this->world, [R_VOLUNTEER_WOMAN]);
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search']]))->toBe(0);
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/callHandling')
+        && $request->data()['volunteer_routing'] === 'volunteers_and_sms');
+    $shiftType = fn (array $volunteers, string $number) => json_decode(base64_decode(collect($volunteers)->firstWhere('volunteer_phone_number', $number)['volunteer_shift_schedule']), true)[0]['type'];
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/volunteers')
+        && $shiftType($request->data(), R_VOLUNTEER_WOMAN) === VolunteerType::SMS
+        && $shiftType($request->data(), R_VOLUNTEER_MAN) === VolunteerType::PHONE);
+    expect(rehearsalReport())->toContain('| 2 | Meeting search by SMS, with and without a location keyword | ✅ pass |')
+        ->toContain('2 meeting result SMS from the SMS search by zip code')
+        ->toContain('"talk 14456" → texter told the request was received')
+        ->toContain('the phone-only volunteer was not texted');
+});
+
+test('sms-meeting-search: a phone-only volunteer texted a "talk" request fails the row', function () {
+    fakeStaging();
+    fakeSmsGateway($this->world, [R_VOLUNTEER_WOMAN, R_VOLUNTEER_MAN]);
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('The phone-only volunteer was texted an SMS helpline request');
+});
+
+test('helpline-volunteer: the volunteer answers, presses 1, and both sides hear each other', function () {
+    fakeStaging();
+    $world = $this->world;
+    $robot = null;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$robot) {
+        $caller = $world->calls[$sid]->from === R_CALLER;
+        if ($caller && str_contains($twiml, 'digits="1"')) {
+            $robot = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
+            $world->heard($robot, 'You have a call from the helpline, press 1 to accept.');
+        } elseif ($caller && str_contains($twiml, 'Pineapple')) {
+            $world->heard($robot, 'this is the rehearsal caller pineapple');
+        } elseif ($sid === $robot && str_contains($twiml, 'Watermelon')) {
+            $world->heard(array_key_first($world->calls), 'this is the rehearsal volunteer watermelon');
+        }
+    });
+    $world->onHangUp(function (string $sid) use ($world, &$robot) {
+        if ($robot !== null && $sid !== $robot) {
+            $world->setStatus($robot, 'completed');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['helpline-volunteer']]))->toBe(0);
+
+    expect(helplineVoiceUrl($world))->toBe('https://original.example/' . R_HELPLINE . '/voice');
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1006')
+        && $request[0]['volunteer_phone_number'] === R_VOLUNTEER_MAN);
+    expect(rehearsalReport())->toContain('connected: the volunteer heard the caller say "pineapple"')
+        ->toContain('caller hung up → yap ended the volunteer leg');
+});
+
+test('a scenario that fails once and passes on the retry is reported as flaky', function () {
+    fakeStaging();
+    $world = $this->world;
+    $calls = 0;
+    $world->onPlace(function (string $sid) use ($world, &$calls) {
+        // The first allowed call hears nothing; the retry reaches the menu.
+        if (str_contains(urldecode(helplineVoiceUrl($world)), 'override_blocklist=' . R_CALLER)) {
+            $world->setStatus($sid, 'busy');
+        } elseif (++$calls > 1) {
+            $world->heard($sid, 'press two to search for meetings');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(0);
+    expect(rehearsalReport())->toContain('⚠️ pass (flaky)')
+        ->toContain('Failed on the first try, passed on the retry')
+        ->toContain('Timed out after 45s waiting for the caller to hear "search for meetings"');
+});
+
+test('a failing scenario fails the run, and the numbers are still restored', function () {
+    fakeStaging();
+    $this->world->onPlace(fn () => throw new RuntimeException('Twilio is down'));
+
+    expect(runRehearsal(['scenarios' => ['blocklist'], '--no-retry' => true]))->toBe(1);
+    expect($this->world->numbers[R_HELPLINE]->fields['voiceUrl'])->toBe('https://original.example/' . R_HELPLINE . '/voice')
+        ->and(rehearsalReport())->toContain('❌ fail')->toContain('RuntimeException: Twilio is down');
+});
+
+test('a number the account does not own stops the run before anything changes', function () {
+    fakeStaging();
+    unset($this->world->numbers[R_VOLUNTEER_WOMAN]);
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(1);
+    expect($this->world->numberUpdates)->toBe([])
+        ->and(rehearsalReport())->toContain('[volunteerFemale] (volunteerFemale) is not an incoming phone number');
+});
+
+test('voicemail-notifications: texts, email with audio, and a /media link that plays', function () {
+    $link = 'https://staging.ngrok.test/media?recording=https%3A%2F%2Fapi.twilio.com%2F2010-04-01%2FAccounts%2FAC0%2FRecordings%2FRE1&signature=abc123';
+    $mp3 = 'ID3' . str_repeat("\x00", 400);
+    fakeStaging([
+        R_MAILPIT_URL . '/api/v1/messages' => Http::response([]),
+        R_MAILPIT_URL . '/api/v1/search*' => Http::response(['messages' => [['ID' => 'm1']]]),
+        R_MAILPIT_URL . '/api/v1/message/m1/part/2' => Http::response($mp3),
+        R_MAILPIT_URL . '/api/v1/message/m1' => Http::response([
+            'Subject' => 'Helpline Voicemail from Brooklyn',
+            'HTML' => '<a href="' . htmlspecialchars($link, ENT_QUOTES) . '">listen</a>',
+            'Text' => '',
+            'Attachments' => [['PartID' => '2', 'FileName' => 'RE1.mp3', 'ContentType' => 'audio/mpeg', 'Size' => 403]],
+        ]),
+        // The scenario tampers with the last character of the signature.
+        'https://staging.ngrok.test/media?recording=*signature=abc120' => Http::response('Forbidden', 403),
+        'https://staging.ngrok.test/media*' => Http::response($mp3, 200, ['Content-Type' => 'audio/mpeg']),
+    ]);
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'press one to find someone to talk to'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, $link) {
+        if (str_contains($twiml, 'digits="1"')) {
+            $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN, 'reject');
+            $world->heard($sid, 'Please leave a message after the tone.');
+        } elseif (str_contains($twiml, '<Hangup/>')) {
+            $world->setStatus($sid, 'completed', 12);
+            foreach ([R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN] as $to) {
+                $world->text(R_HELPLINE, $to, "You have a message from the Brooklyn helpline from caller +15550000002, {$link} PIN: 1234567");
+            }
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['voicemail-notifications'], '--no-retry' => true]))->toBe(0);
+    expect(rehearsalReport())->toContain('primary contact and responder texted the same signed /media link with a PIN')
+        ->toContain('playable mp3 attachment')
+        ->toContain('a tampered signature is refused (403)');
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/callHandling')
+        && $request['primary_contact'] === R_VOLUNTEER_MAN && $request['primary_contact_email'] === 'voicemail@rehearsal.invalid');
+});
+
+test('system-health fails on a warning check and lists webhook 5xx from the run', function () {
+    fakeStaging([
+        R_ADMIN_URL . '/api/v1/upgrade' => Http::response(['status' => true, 'message' => 'Ready To Yap!', 'warnings' => '', 'checks' => [
+            ['id' => 'php', 'label' => 'PHP version', 'status' => 'pass'],
+            ['id' => 'geo', 'label' => 'Voice geo permissions', 'status' => 'warn', 'message' => 'US is off'],
+        ]]),
+        R_ADMIN_URL . '/api/v1/databaseSchema' => Http::response(['supported' => true, 'pending' => false, 'tables' => []]),
+        R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['last_7_days' => 1, 'failures' => [[
+            'created_at' => now()->addMinute()->toIso8601String(), 'method' => 'POST', 'route' => 'voicemail-complete',
+            'status' => 500, 'exception_class' => 'TypeError', 'message' => 'boom', 'callsid' => 'CA9',
+        ]]]),
+    ]);
+
+    expect(runRehearsal(['scenarios' => ['system-health'], '--no-retry' => true]))->toBe(1);
+    expect(rehearsalReport())->toContain('WARN: Voice geo permissions — US is off')
+        ->toContain('Webhook POST voicemail-complete → 500 TypeError: boom (CA9)');
+});
+
+test('admin-logins: the service-body admin is restricted, and deleted afterwards', function () {
+    fakeStaging([
+        R_ADMIN_URL . '/api/v1/users/yap-rehearsal-sb-admin' => Http::response(['message' => 'deleted']),
+        R_ADMIN_URL . '/api/v1/users' => Http::response(['username' => 'yap-rehearsal-sb-admin']),
+        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies/user' => Http::response([['id' => '1006', 'name' => 'Brooklyn']]),
+        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies' => Http::response([['id' => '1006'], ['id' => '1008'], ['id' => '1']]),
+        R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1006' => Http::response([]),
+        R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1008' => Http::response(['message' => 'Not authorized'], 403),
+        R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['error' => 'Unauthorized'], 403),
+    ]);
+
+    expect(runRehearsal(['scenarios' => ['admin-logins'], '--no-retry' => true]))->toBe(0);
+    expect(rehearsalReport())->toContain('service-body admin sees 1 of 3 service bodies, including 1006')
+        ->toContain('BMLT login not checked');
+    Http::assertSent(fn ($request) => $request->method() === 'POST' && $request->url() === R_ADMIN_URL . '/api/v1/users'
+        && $request['service_bodies'] === ['1006']);
+    Http::assertSent(fn ($request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/api/v1/users/yap-rehearsal-sb-admin'));
+});
+
+test('install: a release zip that cannot boot on an empty database fails its row, and says what was worked around', function () {
+    fakeStaging();
+    $this->world->install = [
+        'ok' => false,
+        'mode' => 'fresh',
+        'detail' => "every request returned HTTP 500: production.ERROR: Table 'yap.migrations_v2' doesn't exist",
+        'workaround' => 'the harness created the empty migrations_v2 table (artisan migrate:install) so the other rows could run',
+    ];
+
+    expect(runRehearsal(['scenarios' => ['install'], '--no-retry' => true]))->toBe(1);
+    expect(rehearsalReport())->toContain('| 0 | Install: the release zip boots')
+        ->toContain("The fresh install on an empty database did not boot: every request returned HTTP 500: production.ERROR: Table 'yap.migrations_v2' doesn't exist")
+        ->toContain('To rehearse the other rows anyway, the harness created the empty migrations_v2 table');
+});
+
+test('--restore-numbers puts numbers back from a crashed run\'s snapshot', function () {
+    $this->world->updateNumber('PN' . md5(R_HELPLINE), ['voiceUrl' => 'https://staging.ngrok.test/index.php']);
+    file_put_contents($this->snapshot, json_encode(['helpline' => [
+        'sid' => 'PN' . md5(R_HELPLINE), 'phone_number' => R_HELPLINE,
+        'fields' => ['voiceUrl' => 'https://original.example/' . R_HELPLINE . '/voice'],
+    ]]));
+
+    $this->artisan('yap:rehearse', ['--restore-numbers' => $this->snapshot])->assertSuccessful();
+    expect($this->world->numbers[R_HELPLINE]->fields['voiceUrl'])->toBe('https://original.example/' . R_HELPLINE . '/voice');
+});

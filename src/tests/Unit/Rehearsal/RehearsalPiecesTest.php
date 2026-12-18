@@ -1,0 +1,174 @@
+<?php
+
+use App\Rehearsal\Audio;
+use App\Rehearsal\LegTwiml;
+use App\Rehearsal\Redactor;
+use App\Rehearsal\RehearsalConfig;
+use App\Rehearsal\Scenarios\RehearsalRegistry;
+use App\Rehearsal\Transcript;
+
+function rehearsalConfig(array $overrides = []): RehearsalConfig
+{
+    return new RehearsalConfig(...array_merge([
+        'baseUrl' => 'https://staging.ngrok.test',
+        'adminUrl' => 'http://127.0.0.1:8080',
+        'robotUrl' => 'https://staging.ngrok.test/__rehearsal/index.php',
+        'robotToken' => 'robot-token-123',
+        'accountSid' => 'AC' . str_repeat('1', 32),
+        'authToken' => 'auth-token-abcdef',
+        'helpline' => '+15550000001',
+        'caller' => '+15550000002',
+        'volunteerMale' => '+15550000003',
+        'volunteerFemale' => '+15550000004',
+        'adminUsername' => 'rehearsal-admin',
+        'adminPassword' => 'admin-password',
+    ], $overrides));
+}
+
+describe('RehearsalConfig', function () {
+    test('a complete configuration has no problems', function () {
+        expect(rehearsalConfig()->problems())->toBe([]);
+    });
+
+    test('refuses to run unless every number is configured', function () {
+        $problems = rehearsalConfig(['volunteerFemale' => ''])->problems();
+
+        expect(implode("\n", $problems))->toContain('REHEARSAL_VOLUNTEER_FEMALE_NUMBER is not set');
+    });
+
+    test('refuses duplicate numbers, malformed numbers and protected numbers', function () {
+        expect(implode("\n", rehearsalConfig(['caller' => '+15550000001'])->problems()))->toContain('must all be different')
+            ->and(implode("\n", rehearsalConfig(['caller' => '5550000002'])->problems()))->toContain('E.164')
+            ->and(implode("\n", rehearsalConfig(['protectedNumbers' => ['+1 (555) 000-0003']])->problems()))
+            ->toContain('REHEARSAL_VOLUNTEER_MALE_NUMBER is listed in REHEARSAL_PROTECTED_NUMBERS');
+    });
+
+    test('needs the public https URL', function () {
+        expect(implode("\n", rehearsalConfig(['baseUrl' => 'http://127.0.0.1:8080'])->problems()))->toContain('https://');
+    });
+
+    test('reads REHEARSAL_* from the environment', function () {
+        putenv('REHEARSAL_BASE_URL=https://x.ngrok.test/');
+        putenv('REHEARSAL_HELPLINE_NUMBER=+1 555 000 0009');
+        putenv('REHEARSAL_PROTECTED_NUMBERS=+15550000100, +15550000101');
+        try {
+            $config = RehearsalConfig::fromEnvironment();
+        } finally {
+            putenv('REHEARSAL_BASE_URL');
+            putenv('REHEARSAL_HELPLINE_NUMBER');
+            putenv('REHEARSAL_PROTECTED_NUMBERS');
+        }
+
+        expect($config->baseUrl)->toBe('https://x.ngrok.test')
+            ->and($config->robotUrl)->toBe('https://x.ngrok.test/__rehearsal/index.php')
+            ->and($config->helpline)->toBe('+15550000009')
+            ->and($config->protectedNumbers)->toBe(['+15550000100', '+15550000101'])
+            ->and($config->serviceBodyId)->toBe(1006);
+    });
+
+    test('pins the location only when coordinates are given', function () {
+        expect(rehearsalConfig()->locationOverrides())->toBe([])
+            ->and(rehearsalConfig(['pinLatitude' => '42.8', 'pinLongitude' => '-76.9'])->locationOverrides())
+            ->toHaveKey('override_custom_geocoding');
+    });
+});
+
+describe('Transcript', function () {
+    test('matches prompts loosely, the way speech recognition returns them', function (string $heard, string $phrase, bool $matches) {
+        expect(Transcript::contains($heard, $phrase))->toBe($matches);
+    })->with([
+        'exact' => ['Press two to search for meetings.', 'search for meetings', true],
+        'digits spelled out' => ['press 2 to search for meetings', 'press two to search', true],
+        'punctuation and case' => ['You have a call from the helpline, press 1 to accept.', 'you have a call from the helpline', true],
+        'words out of order' => ['for meetings, search', 'search for meetings', true],
+        'accents' => ['Presione dos para buscar reuniones', 'buscar reuniones', true],
+        'missing word' => ['press two to search', 'search for meetings', false],
+        'nothing heard' => ['', 'anything', false],
+    ]);
+});
+
+describe('LegTwiml', function () {
+    test('a leg transcribes what it hears and holds the line', function () {
+        $twiml = LegTwiml::start('https://staging.test/__rehearsal/index.php?action=transcript&party=caller&token=t', 'caller-en-us', 'en-US', 130);
+
+        expect($twiml)->toContain('<Transcription name="caller-en-us" statusCallbackUrl="https://staging.test/__rehearsal/index.php?action=transcript&amp;party=caller&amp;token=t" track="inbound_track" languageCode="en-US"')
+            ->and(substr_count($twiml, '<Pause'))->toBe(3);
+        expect(simplexml_load_string($twiml))->not->toBeFalse();
+    });
+
+    test('press only takes DTMF', function () {
+        expect(LegTwiml::press('ww1234#'))->toContain('<Play digits="ww1234#"/>');
+        LegTwiml::press('1; rm -rf');
+    })->throws(InvalidArgumentException::class);
+
+    test('say escapes and repeats', function () {
+        $twiml = LegTwiml::say('Tom & Jerry <3', times: 3);
+
+        expect(substr_count($twiml, 'Tom &amp; Jerry &lt;3'))->toBe(3)
+            ->and(simplexml_load_string($twiml))->not->toBeFalse();
+    });
+
+    test('switching language stops one transcription and starts another', function () {
+        $twiml = LegTwiml::switchLanguageAndPress('https://t.test/cb', 'caller-en-us', 'caller-es-us', 'es-US', '2');
+
+        expect($twiml)->toContain('<Stop><Transcription name="caller-en-us"/></Stop>')
+            ->toContain('name="caller-es-us"')
+            ->toContain('languageCode="es-US"')
+            ->toContain('<Play digits="2"/>');
+    });
+});
+
+describe('Redactor', function () {
+    test('replaces the numbers with their role and masks secrets', function () {
+        $redactor = new Redactor(rehearsalConfig());
+        $text = 'Calling +15550000003 from 15550000001 (555) 5550000002 sid AC11111111111111111111111111111111 token auth-token-abcdef url %2B15550000004';
+
+        expect($redactor->redact($text))
+            ->toBe('Calling [volunteerMale] from [helpline] (555) [caller] sid AC[account] token [secret] url [volunteerFemale]');
+    });
+});
+
+describe('Audio', function () {
+    test('tells audio from an error page', function () {
+        expect(Audio::format('ID3' . str_repeat("\0", 200)))->toBe('mp3')
+            ->and(Audio::format("\xFF\xFB" . str_repeat("\0", 200)))->toBe('mp3')
+            ->and(Audio::format('RIFF' . pack('V', 200) . 'WAVE' . str_repeat("\0", 200)))->toBe('wav')
+            ->and(Audio::format('<html>' . str_repeat(' ', 200)))->toBeNull()
+            ->and(Audio::format(''))->toBeNull();
+    });
+});
+
+describe('RehearsalRegistry', function () {
+    test('every checklist row names scenarios that exist', function () {
+        $all = RehearsalRegistry::all();
+        foreach (RehearsalRegistry::ROWS as [, $scenarios]) {
+            foreach ($scenarios as $scenario) {
+                expect($all)->toHaveKey($scenario);
+            }
+        }
+        expect(RehearsalRegistry::ROWS)->toHaveCount(15) // section 2's fourteen, after the install
+            ->and(array_key_first(RehearsalRegistry::ROWS))->toBe('install');
+    });
+
+    test('every scenario belongs to a checklist row', function () {
+        foreach (array_keys(RehearsalRegistry::all()) as $name) {
+            expect(RehearsalRegistry::rowOf($name))->not->toBeNull();
+        }
+    });
+
+    test('call scenarios that have a yap:simulate twin share its name', function () {
+        $simulated = array_keys(\App\Simulator\Scenarios\ScenarioRegistry::all());
+
+        foreach (['meeting-search', 'voice-location-search', 'sms-meeting-search', 'language-selector', 'readings',
+            'custom-extensions', 'blocklist', 'helpline-volunteer', 'call-blasting', 'gender-routing',
+            'caller-hangup-before-accept', 'dialback', 'voicemail-notifications'] as $twin) {
+            expect($simulated)->toContain($twin);
+        }
+    });
+
+    test('resolves rows and scenarios to scenarios in run order', function () {
+        expect(RehearsalRegistry::resolve(['admin-voicemail-reports-health', 'voicemail', 'blocklist']))
+            ->toBe(['blocklist', 'voicemail-notifications', 'admin-voicemail', 'admin-reports', 'system-health']);
+        RehearsalRegistry::resolve(['nope']);
+    })->throws(InvalidArgumentException::class, 'Unknown scenario or row: nope');
+});

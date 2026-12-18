@@ -1,0 +1,119 @@
+#!/bin/sh
+# Boots the yap:rehearse staging install (#1685).
+#
+# Fresh mode (default): unpack /release/yap.zip into the document root, write
+# config.php from the environment, let the first request run the migrations
+# (as on shared hosting, where there is no artisan), then add the rehearsal's
+# admin user the way the docs say to bootstrap one.
+#
+# Upgrade mode (REHEARSAL_UPGRADE=1, section 3 of #1685): /upgrade/code.tar.gz
+# is a 4.5.3 install and /upgrade/database.sql(.gz) its database dump. Following
+# the upgrade guide, the dump is restored, the new release goes into a fresh
+# folder, and the 4.5.3 config.php is copied over (with everything that leaves
+# the box pointed at the rehearsal's own systems, see write-config.php). The
+# first request then upgrades the schema.
+set -eu
+
+DOCROOT=/var/www/html
+export YAP_REHEARSAL_ROBOT_DIR="${YAP_REHEARSAL_ROBOT_DIR:-/var/tmp/yap-rehearsal-robot}"
+mkdir -p "$YAP_REHEARSAL_ROBOT_DIR" && chown www-data:www-data "$YAP_REHEARSAL_ROBOT_DIR"
+
+# The container's MariaDB has no TLS; the Debian client insists on it unless told.
+mysql_cli() {
+    mysql --skip-ssl --host="$MYSQL_HOSTNAME" --port="${MYSQL_PORT:-3306}" --user="$MYSQL_USERNAME" --password="$MYSQL_PASSWORD" "$@"
+}
+
+echo "rehearsal: waiting for the database"
+for i in $(seq 1 60); do
+    mysql_cli -e 'select 1' "$MYSQL_DATABASE" >/dev/null 2>&1 && break
+    [ "$i" -eq 60 ] && { echo "rehearsal: database never came up" >&2; exit 1; }
+    sleep 2
+done
+
+if [ ! -f "$DOCROOT/index.php" ]; then
+    [ -f /release/yap.zip ] || { echo "rehearsal: mount the release zip at /release/yap.zip" >&2; exit 1; }
+    work=$(mktemp -d)
+    unzip -q /release/yap.zip -d "$work"
+    package=$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+    cp -a "$package"/. "$DOCROOT"/
+    rm -rf "$work"
+    echo "rehearsal: installed $(basename "$package") from the release zip"
+
+    if [ "${REHEARSAL_UPGRADE:-0}" = "1" ]; then
+        old=$(mktemp -d)
+        tar -xzf /upgrade/code.tar.gz -C "$old"
+        old_config=$(find "$old" -maxdepth 3 -name config.php | head -n 1)
+        [ -n "$old_config" ] || { echo "rehearsal: no config.php in /upgrade/code.tar.gz" >&2; exit 1; }
+        dump=$(ls /upgrade/database.sql.gz /upgrade/database.sql 2>/dev/null | head -n 1)
+        [ -n "$dump" ] || { echo "rehearsal: mount the 4.5.3 dump at /upgrade/database.sql(.gz)" >&2; exit 1; }
+        echo "rehearsal: restoring the 4.5.3 database from $(basename "$dump")"
+        case "$dump" in
+            *.gz) gunzip -c "$dump" | mysql_cli "$MYSQL_DATABASE" ;;
+            *) mysql_cli "$MYSQL_DATABASE" < "$dump" ;;
+        esac
+        php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php" "$old_config"
+        rm -rf "$old"
+    else
+        php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php"
+    fi
+    chown -R www-data:www-data "$DOCROOT"
+fi
+
+apache2-foreground &
+apache=$!
+trap 'kill -TERM "$apache" 2>/dev/null' TERM INT
+
+# The first request runs the pending migrations (DatabaseMigrations
+# middleware). How that went is part of the rehearsal: install.json is served
+# by the robot (action=install) and reported as the "install" row.
+first_status=""
+for i in $(seq 1 30); do
+    first_status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)
+    [ "$first_status" = "200" ] && break
+    sleep 1
+done
+install_ok=true
+detail="the first request returned HTTP ${first_status} and the schema was created"
+workaround=""
+if [ "$first_status" != "200" ]; then
+    install_ok=false
+    error=$(grep -o 'production\.[A-Z]*: [^{]*' storage/logs/laravel.log 2>/dev/null | tail -n 1 || true)
+    detail="every request returned HTTP ${first_status}: ${error:-see storage/logs/laravel.log}"
+    # A fresh install on an empty database has no migrations table yet, and
+    # nothing creates it without artisan. Create it the way `artisan
+    # migrate:install` would, so the rest of the rehearsal can still run; the
+    # install row stays failed.
+    if ! mysql_cli -N -e "select 1 from migrations_v2 limit 1" "$MYSQL_DATABASE" >/dev/null 2>&1; then
+        mysql_cli "$MYSQL_DATABASE" -e "CREATE TABLE migrations_v2 (id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, migration varchar(255) NOT NULL, batch int NOT NULL) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        workaround="the harness created the empty migrations_v2 table (artisan migrate:install) so the other rows could run"
+        for i in $(seq 1 30); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)" = "200" ] && break
+            sleep 1
+        done
+    fi
+fi
+echo "rehearsal: first request: $detail${workaround:+; $workaround}"
+php -r 'echo json_encode(["ok" => $argv[1] === "true", "mode" => $argv[2], "detail" => $argv[3], "workaround" => $argv[4]], JSON_UNESCAPED_SLASHES);' \
+    "$install_ok" "$( [ "${REHEARSAL_UPGRADE:-0}" = "1" ] && echo upgrade || echo fresh )" "$detail" "$workaround" \
+    > "$YAP_REHEARSAL_ROBOT_DIR/install.json"
+chown www-data:www-data "$YAP_REHEARSAL_ROBOT_DIR/install.json"
+
+for i in $(seq 1 60); do
+    mysql_cli -N -e "select 1 from users limit 1" "$MYSQL_DATABASE" >/dev/null 2>&1 && break
+    sleep 1
+done
+
+# The rehearsal admin, bootstrapped as docs/docs/general/users.md says. The
+# SHA2 hash is re-hashed with bcrypt at the first login.
+if [ -n "${REHEARSAL_ADMIN_USERNAME:-}" ] && [ -n "${REHEARSAL_ADMIN_PASSWORD:-}" ]; then
+    mysql_cli "$MYSQL_DATABASE" <<SQL
+SET @username = '$(printf '%s' "$REHEARSAL_ADMIN_USERNAME" | sed "s/'/''/g")';
+SET @password = '$(printf '%s' "$REHEARSAL_ADMIN_PASSWORD" | sed "s/'/''/g")';
+DELETE FROM users WHERE username = @username;
+INSERT INTO users (name, username, password, permissions, is_admin) VALUES ('Rehearsal admin', @username, SHA2(@password, 256), 0, 1);
+SQL
+    echo "rehearsal: admin user ready"
+fi
+echo "rehearsal: staging install up"
+
+wait "$apache"

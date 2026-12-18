@@ -93,7 +93,7 @@ foreach (glob("app/Console/Commands/*.php") as $file) {
     }
 }
 
-foreach (["yap:preflight", "yap:simulate", "yap:voicemail-undelete"] as $name) {
+foreach (["yap:preflight", "yap:rehearse", "yap:simulate", "yap:voicemail-undelete"] as $name) {
     if (!array_key_exists($name, $registered)) {
         fwrite(STDERR, "{$name} is not registered\n");
         $failed = true;

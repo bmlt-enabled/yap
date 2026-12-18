@@ -28,6 +28,23 @@ class ScenarioSeeder
      */
     public static function helpline(int $serviceBodyId, array $callHandling, array $volunteers): void
     {
+        $record = self::callHandlingRecord($serviceBodyId, $callHandling);
+
+        ConfigData::where('service_body_id', $serviceBodyId)
+            ->whereIn('data_type', [DataType::YAP_CALL_HANDLING_V2, DataType::YAP_VOLUNTEERS_V2])
+            ->delete();
+        ConfigData::createServiceBodyCallHandling($serviceBodyId, $record);
+        ConfigData::createVolunteers($serviceBodyId, $volunteers);
+    }
+
+    /**
+     * Volunteer routing with a linear cycle that ends in voicemail, plus
+     * $callHandling. yap:rehearse saves the same record through the admin API.
+     *
+     * @param array<string, mixed> $callHandling
+     */
+    public static function callHandlingRecord(int $serviceBodyId, array $callHandling = []): ServiceBodyCallHandling
+    {
         $record = new ServiceBodyCallHandling();
         $record->service_body_id = $serviceBodyId;
         $record->volunteer_routing = VolunteerRoutingType::VOLUNTEERS;
@@ -37,11 +54,7 @@ class ScenarioSeeder
             $record->$field = $value;
         }
 
-        ConfigData::where('service_body_id', $serviceBodyId)
-            ->whereIn('data_type', [DataType::YAP_CALL_HANDLING_V2, DataType::YAP_VOLUNTEERS_V2])
-            ->delete();
-        ConfigData::createServiceBodyCallHandling($serviceBodyId, $record);
-        ConfigData::createVolunteers($serviceBodyId, $volunteers);
+        return $record;
     }
 
     /**
