@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Constants\GeocodingProvider;
 use App\Constants\LocationSearchMethod;
 use App\Constants\MeetingResultSort;
 use App\Constants\SearchType;
@@ -17,6 +18,8 @@ class SettingsService
         'blocklist' => ['description' => '/general/blocklist' , 'default' => '', 'overridable' => true, 'hidden' => false],
         'bmlt_root_server' => ['description' => 'The root server to use.' , 'default' => '', 'overridable' => false, 'hidden' => false],
         'bmlt_auth' => ['description' => '/general/01-setup' , 'default' => true, 'overridable' => false, 'hidden' => false],
+        'bmlt_geo_api_key' => ['description' => '/general/geocoding-providers', 'default' => '', 'overridable' => false, 'hidden' => true],
+        'bmlt_geo_url' => ['description' => '/general/geocoding-providers', 'default' => 'https://geo.aws.bmlt.app', 'overridable' => false, 'hidden' => true],
         'call_routing_filter' => ['description' => '/helpline/helpline-call-routing' , 'default' => '', 'overridable' => true, 'hidden' => false],
         'config' => ['description' => '' , 'default' => null, 'overridable' => true, 'hidden' => true],
         'custom_geocoding' => ['description' => '/general/custom-geocoding', 'default' => [], 'overridable' => true, 'hidden' => false],
@@ -31,6 +34,7 @@ class SettingsService
         'gather_hints' => ['description' => '/general/voice-recognition-options' , 'default' => '', 'overridable' => true, 'hidden' => false],
         'gather_language' => ['description' => '/general/voice-recognition-options' , 'default' => 'en-US', 'overridable' => true, 'hidden' => false],
         'gender_no_preference' => ['description' => '/helpline/specialized-routing', 'default' => false, 'overridable' => true, 'hidden' => false],
+        'geocoding_provider' => ['description' => '/general/geocoding-providers', 'default' => GeocodingProvider::DEFAULT, 'overridable' => false, 'hidden' => false],
         'grace_minutes' => ['description' => '/meeting-search/grace-period' , 'default' => 15, 'overridable' => true, 'hidden' => false],
         'helpline_bmlt_root_server' => ['description' => '/helpline/different-bmlt-for-routing' , 'default' => null, 'overridable' => false, 'hidden' => false],
         'helpline_fallback' => ['description' => '/general/fallback', 'default' => '', 'overridable' => true, 'hidden' => false],
@@ -217,6 +221,18 @@ class SettingsService
         }
     }
 
+    /**
+     * The geocoding and time zone provider: one of the GeocodingProvider
+     * constants, or whatever unknown value config.php holds (which
+     * UpgradeService reports and AppServiceProvider treats as Google).
+     */
+    public function geocodingProvider(): string
+    {
+        $provider = strtolower(trim((string) $this->get('geocoding_provider')));
+
+        return $provider === '' ? GeocodingProvider::DEFAULT : $provider;
+    }
+
     public function geocodingApiUri(): string
     {
         return sprintf(
@@ -245,6 +261,8 @@ class SettingsService
 
         if ($name === "google_maps_api_key" && env("GOOGLE_MAPS_API_KEY")) {
             return env("GOOGLE_MAPS_API_KEY");
+        } elseif ($name === "bmlt_geo_api_key" && env("BMLT_GEO_API_KEY")) {
+            return env("BMLT_GEO_API_KEY");
         } elseif (isset($this->settings[$name])) {
             return $this->settings[$name];
         } elseif (isset($this->allowlist[$name]['default'])) {
@@ -467,9 +485,20 @@ class SettingsService
         return isset($session_id) ? "&ysk={$session_id}" : "";
     }
 
+    /**
+     * The settings an install cannot run without. The geocoding key is the
+     * selected provider's: `google_maps_api_key` by default, `bmlt_geo_api_key`
+     * when `geocoding_provider` is `bmlt_geo`.
+     */
     public function minimalRequiredSettings(): array
     {
-        return $this->requiredSettings;
+        $providerKey = GeocodingProvider::API_KEY_SETTINGS[$this->geocodingProvider()]
+            ?? GeocodingProvider::API_KEY_SETTINGS[GeocodingProvider::DEFAULT];
+
+        return array_map(
+            fn (string $setting) => $setting === 'google_maps_api_key' ? $providerKey : $setting,
+            $this->requiredSettings
+        );
     }
 
     public function emailSettings(): array

@@ -5,6 +5,7 @@ use App\Services\GeocodingService;
 use App\Services\SettingsService;
 use App\Services\TimeZoneService;
 use App\Services\TwilioService;
+use Illuminate\Support\Facades\Http;
 use Tests\FakeHttp;
 use Tests\FakeTwilioHttpClient;
 
@@ -255,3 +256,161 @@ test('test with smtp settings missing', function ($method) {
 //            'build' => 'local'
 //        ]);
 //});
+
+// --- geocoding_provider = bmlt_geo (#1714) ----------------------------------
+
+/**
+ * Twilio answers with one correctly configured number, so the advisor gets
+ * past its Twilio checks and reports on everything before them.
+ */
+function twilioWithOneNumber($test, SettingsService $settings): void
+{
+    $test->twilioService->shouldReceive("client")->withArgs([])->andReturn($test->twilioClient);
+    $test->twilioService->shouldReceive("settings")->andReturn($settings);
+    $test->twilioService->client()->shouldReceive('getAccountSid')->andReturn("123");
+    $incomingPhoneNumberContext = mock('\Twilio\Rest\Api\V2010\Account\InstanceContext');
+    $incomingPhoneNumberInstance = mock('\Twilio\Rest\Api\V2010\Account\IncomingPhoneNumberInstance');
+    $incomingPhoneNumberInstance->voiceUrl = "http://localhost:3100/yap/index.php";
+    $incomingPhoneNumberInstance->phoneNumber = "+12125551212";
+    $incomingPhoneNumberInstance->sid = "PNaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    $incomingPhoneNumberContext->shouldReceive('read')->withNoArgs()
+        ->andReturn([$incomingPhoneNumberInstance])->zeroOrMoreTimes();
+    $test->twilioService->client()->incomingPhoneNumbers = $incomingPhoneNumberContext;
+    app()->instance(TwilioService::class, $test->twilioService);
+}
+
+/**
+ * BMLT Geo settings with no Google key. With $geoHost, BMLT Geo is looked for
+ * there instead of geo.aws.bmlt.app: Http::fake keeps the first stub that
+ * matches, so a test can't override FakeHttp's BMLT Geo stubs, but it can fake
+ * a host FakeHttp doesn't know.
+ */
+function bmltGeoSettings(?string $geoHost = null): SettingsService
+{
+    cache()->flush();
+    $settings = new SettingsService();
+    $settings->set("geocoding_provider", "bmlt_geo");
+    $settings->set("bmlt_geo_api_key", "geo_TESTTESTTEST");
+    $settings->set("google_maps_api_key", "");
+    if ($geoHost !== null) {
+        $settings->set("bmlt_geo_url", "https://" . $geoHost);
+    }
+    app()->instance(SettingsService::class, $settings);
+
+    return $settings;
+}
+
+test('System Health checks BMLT Geo and never calls Google when it is selected', function () {
+    $settings = bmltGeoSettings();
+    twilioWithOneNumber($this, $settings);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => true,
+            "message" => "Ready To Yap!",
+            "warnings" => "",
+        ]);
+
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://geo.aws.bmlt.app/api/geocode?'));
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://geo.aws.bmlt.app/api/timezone?'));
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'maps.googleapis.com'));
+});
+
+test('System Health reports a BMLT Geo key problem by name', function (int $httpStatus, string $body, string $message) {
+    Http::fake(['geo-errors.test/*' => Http::response($body, $httpStatus)]);
+    bmltGeoSettings('geo-errors.test');
+
+    $response = $this->get('/api/v1/upgrade')->assertStatus(200)->json();
+
+    expect($response['status'])->toBeFalse()
+        ->and($response['message'])->toStartWith('BMLT Geo geocoding check failed (geocoding_provider is bmlt_geo).')
+        ->and($response['message'])->toContain($message)
+        ->and($response['message'])->toContain('https://yap.bmlt.app/general/geocoding-providers')
+        ->and($response['message'])->not->toContain('Google');
+})->with([
+    'invalid key' => [401, '{"message":"Invalid or revoked API key."}', 'BMLT Geo rejected the API key (HTTP 401: Invalid or revoked API key.)'],
+    'unapproved account' => [403, '{"message":"Your account has not been approved yet."}', 'BMLT Geo refused the API key (HTTP 403: Your account has not been approved yet.)'],
+    'bad region' => [422, '{"message":"The selected region is invalid."}', 'HTTP 422: The selected region is invalid.'],
+]);
+
+test('System Health reports a missing BMLT Geo key as a missing required setting', function () {
+    $settings = bmltGeoSettings();
+    $settings->set("bmlt_geo_api_key", "");
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => false,
+            "message" => "Missing required setting(s): bmlt_geo_api_key.",
+        ]);
+});
+
+test('System Health reports an unreachable BMLT Geo', function () {
+    Http::fake(['geo-down.test/*' => Http::failedConnection()]);
+    bmltGeoSettings('geo-down.test');
+
+    $response = $this->get('/api/v1/upgrade')->assertStatus(200)->json();
+
+    expect($response['status'])->toBeFalse()
+        ->and($response['message'])->toContain('Could not reach BMLT Geo at https://geo-down.test');
+});
+
+test('System Health reports a BMLT Geo time zone failure', function () {
+    Http::fake([
+        'geo-tz.test/api/geocode*' => Http::response(FakeHttp::fixture('google/geocode-91409.json')),
+        'geo-tz.test/api/timezone*' => Http::response('{"message":"Your account has not been approved yet."}', 403),
+    ]);
+    bmltGeoSettings('geo-tz.test');
+
+    $response = $this->get('/api/v1/upgrade')->assertStatus(200)->json();
+
+    expect($response['status'])->toBeFalse()
+        ->and($response['message'])->toStartWith('BMLT Geo time zone check failed (geocoding_provider is bmlt_geo).')
+        ->and($response['message'])->toContain('HTTP 403');
+});
+
+test('a BMLT Geo rate limit is a System Health warning, not a failure', function () {
+    Http::fake([
+        'geo-busy.test/api/geocode*' => Http::response('{"message":"Too many requests."}', 429, ['Retry-After' => '30']),
+        'geo-busy.test/api/timezone*' => Http::response(FakeHttp::fixture('bmlt-geo/timezone.json')),
+    ]);
+    $settings = bmltGeoSettings('geo-busy.test');
+    twilioWithOneNumber($this, $settings);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => true,
+            "message" => "Ready To Yap!",
+            "warnings" => "BMLT Geo geocoding check: BMLT Geo rate limit reached for this API key (HTTP 429). Try again in 30 seconds.",
+        ]);
+});
+
+test('System Health rejects an unknown geocoding_provider', function () {
+    $settings = new SettingsService();
+    $settings->set("geocoding_provider", "mapquest");
+    app()->instance(SettingsService::class, $settings);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => false,
+            "message" => 'Unknown geocoding_provider "mapquest". Set it to "google" (Google Maps, the default) or "bmlt_geo" (BMLT Geo). See https://yap.bmlt.app/general/geocoding-providers',
+        ]);
+});
+
+test('System Health still checks Google for an install with no geocoding settings', function () {
+    cache()->flush();
+    $settings = new SettingsService();
+    app()->instance(SettingsService::class, $settings);
+    twilioWithOneNumber($this, $settings);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson(["status" => true, "message" => "Ready To Yap!"]);
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'maps.googleapis.com/maps/api/geocode/json?key=not-a-real-key&address=91409'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'maps.googleapis.com/maps/api/timezone/json?key=not-a-real-key'));
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'geo.aws.bmlt.app'));
+});

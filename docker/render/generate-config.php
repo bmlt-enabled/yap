@@ -9,7 +9,7 @@
  * secret in the dashboard without touching that loading path.
  *
  * Mapped explicitly:   TITLE, BMLT_ROOT_SERVER, GOOGLE_MAPS_API_KEY,
- *                      TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
+ *                      BMLT_GEO_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
  *                      MYSQL_HOSTNAME, MYSQL_PORT, MYSQL_USERNAME,
  *                      MYSQL_PASSWORD, MYSQL_DATABASE
  * Any other setting:   YAP_SETTING_<NAME>, e.g. YAP_SETTING_LANGUAGE=es-US sets
@@ -25,6 +25,7 @@ $explicit = [
     'TITLE' => 'title',
     'BMLT_ROOT_SERVER' => 'bmlt_root_server',
     'GOOGLE_MAPS_API_KEY' => 'google_maps_api_key',
+    'BMLT_GEO_API_KEY' => 'bmlt_geo_api_key',
     'TWILIO_ACCOUNT_SID' => 'twilio_account_sid',
     'TWILIO_AUTH_TOKEN' => 'twilio_auth_token',
     'MYSQL_HOSTNAME' => 'mysql_hostname',
@@ -68,8 +69,13 @@ chmod($target, 0640);
 
 $missing = array_diff(['title', 'bmlt_root_server', 'twilio_account_sid', 'twilio_auth_token',
     'mysql_hostname', 'mysql_username', 'mysql_password', 'mysql_database'], array_keys($settings));
-if (getenv('GOOGLE_MAPS_API_KEY') === false || getenv('GOOGLE_MAPS_API_KEY') === '') {
-    $missing[] = 'google_maps_api_key';
+// The geocoding key that's required is the selected provider's
+// (YAP_SETTING_GEOCODING_PROVIDER, Google by default).
+$geocodingKey = strtolower(trim((string) ($settings['geocoding_provider'] ?? 'google'))) === 'bmlt_geo'
+    ? 'bmlt_geo_api_key'
+    : 'google_maps_api_key';
+if (!isset($settings[$geocodingKey])) {
+    $missing[] = $geocodingKey;
 }
 fwrite(STDERR, sprintf("yap: wrote %d settings to %s\n", count($settings), $target));
 if ($missing) {

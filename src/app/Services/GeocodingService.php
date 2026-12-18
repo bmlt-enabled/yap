@@ -2,23 +2,24 @@
 
 namespace App\Services;
 
-use App\Repositories\GeocodingRepository;
+use App\Services\Geo\GeoProvider;
 use App\Structures\Coordinates;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Log;
 
 class GeocodingService extends Service
 {
-    protected GeocodingRepository $geocodingRepository;
+    protected GeoProvider $provider;
 
-    public function __construct(GeocodingRepository $geocodingRepository)
+    public function __construct(GeoProvider $provider)
     {
         parent::__construct(App::make(SettingsService::class));
-        $this->geocodingRepository = $geocodingRepository;
+        $this->provider = $provider;
     }
 
     public function ping($address)
     {
-        return $this->geocodingRepository->ping($address);
+        return $this->provider->ping($address);
     }
 
     public function getCoordinatesForAddress($address): Coordinates
@@ -37,14 +38,22 @@ class GeocodingService extends Service
                 }
             }
 
-            $map_details = json_decode($this->geocodingRepository->getInfo($address));
+            $map_details = $this->provider->geocode($address);
+            $status = $map_details->status ?? null;
 
-            if ($map_details->status == "REQUEST_DENIED") {
-                error_log($map_details->error_message);
+            // The caller's address stays out of the log: it is caller input.
+            if ($status === "ZERO_RESULTS") {
+                Log::info(sprintf("%s found no results for a location lookup.", $this->provider->name()));
+            } elseif ($status !== "OK") {
+                Log::warning(sprintf(
+                    "%s geocoding failed: %s: %s",
+                    $this->provider->name(),
+                    $status ?? "no status",
+                    $map_details->error_message ?? ""
+                ));
             }
-            // TODO: throw exception for API KEY issue?
 
-            if (count($map_details->results) > 0) {
+            if (!empty($map_details->results)) {
                 $coordinates->location = $map_details->results[0]->formatted_address;
                 $geometry = $map_details->results[0]->geometry->location;
                 $coordinates->latitude = $geometry->lat;
