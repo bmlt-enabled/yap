@@ -2,6 +2,7 @@
 
 use App\Models\Alert;
 use App\Services\GeocodingService;
+use App\Services\HttpService;
 use App\Services\SettingsService;
 use App\Services\TimeZoneService;
 use App\Services\TwilioService;
@@ -414,3 +415,46 @@ test('System Health still checks Google for an install with no geocoding setting
     Http::assertSent(fn ($request) => str_contains($request->url(), 'maps.googleapis.com/maps/api/timezone/json?key=not-a-real-key'));
     Http::assertNotSent(fn ($request) => str_contains($request->url(), 'geo.aws.bmlt.app'));
 });
+
+test('System Health warns when BMLT Geo finds no match for the test address', function () {
+    Http::fake([
+        'geo-zero.test/api/geocode*' => Http::response(FakeHttp::fixture('google/geocode-no-results.json')),
+        'geo-zero.test/api/timezone*' => Http::response(FakeHttp::fixture('bmlt-geo/timezone.json')),
+    ]);
+    $settings = bmltGeoSettings('geo-zero.test');
+    twilioWithOneNumber($this, $settings);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => true,
+            "message" => "Ready To Yap!",
+            "warnings" => "BMLT Geo found no match for the test address 91409. Check location_lookup_bias. See https://yap.bmlt.app/general/geocoding-providers",
+        ]);
+});
+
+test('System Health fails when a Google reply is not JSON, as before BMLT Geo', function (string $failingApi) {
+    cache()->flush();
+    $settings = new SettingsService();
+    app()->instance(SettingsService::class, $settings);
+    twilioWithOneNumber($this, $settings);
+
+    // What a blocking proxy or firewall sends back: an HTML page or an empty
+    // body. Everything else (the BMLT root server, the other Google API) is
+    // served by FakeHttp as usual.
+    $real = new HttpService();
+    $http = mock(HttpService::class)->makePartial();
+    $http->shouldReceive('get')->andReturnUsing(
+        fn ($url, $ttl = 0, $extraHeaders = []) => str_contains($url, "maps.googleapis.com/maps/api/{$failingApi}/json")
+            ? ($failingApi === 'geocode' ? '<html><body>403 Forbidden by proxy</body></html>' : '')
+            : $real->get($url, $ttl, $extraHeaders)
+    );
+    app()->instance(HttpService::class, $http);
+
+    $this->get('/api/v1/upgrade')
+        ->assertStatus(200)
+        ->assertJson([
+            "status" => false,
+            "message" => "HTTP Error connecting to Google Maps API, check your network settings.",
+        ]);
+})->with(['geocode', 'timezone']);

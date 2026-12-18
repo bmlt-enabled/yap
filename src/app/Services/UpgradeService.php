@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Constants\AlertId;
 use App\Constants\GeocodingProvider;
+use App\Services\Geo\GeoProvider;
 use App\Services\Preflight\PreflightService;
 use App\Services\Upgrade\TwilioComplianceService;
 use App\Services\Upgrade\UpgradeCheck;
@@ -100,8 +101,15 @@ class UpgradeService extends Service
                 return $this->getState(false, $geoError, $warnings, $checks);
             }
         } else {
+            $googleUnreachable = "HTTP Error connecting to Google Maps API, check your network settings.";
             try {
                 $googleapi_settings = $this->geocoding->ping("91409");
+
+                // A body that isn't JSON (a proxy's error page, an empty 502)
+                // means the request never reached Google.
+                if ($googleapi_settings->status == GeoProvider::STATUS_UNREADABLE) {
+                    return $this->getState(false, $googleUnreachable, $warnings, $checks);
+                }
 
                 if ($googleapi_settings->status == "REQUEST_DENIED") {
                     return $this->getState(false, "Your Google Maps API key came back with the following error. " . $googleapi_settings->error_message. " Please make sure you have the Google Maps Geocoding API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
@@ -109,12 +117,16 @@ class UpgradeService extends Service
 
                 $timezone_settings = $this->timeZone->getTimeZoneForCoordinates("34.2011137", "-118.475058");
 
+                if (($timezone_settings->status ?? null) == GeoProvider::STATUS_UNREADABLE) {
+                    return $this->getState(false, $googleUnreachable, $warnings, $checks);
+                }
+
                 // A timezone_default answer has no status: no lookup was made.
                 if (($timezone_settings->status ?? null) == "REQUEST_DENIED") {
                     return $this->getState(false, "Your Google Maps API key came back with the following error. " . $timezone_settings->errorMessage. " Please make sure you have the Google Time Zone API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
                 }
             } catch (Exception $e) {
-                return $this->getState(false, "HTTP Error connecting to Google Maps API, check your network settings.", $warnings, $checks);
+                return $this->getState(false, $googleUnreachable, $warnings, $checks);
             }
         }
 

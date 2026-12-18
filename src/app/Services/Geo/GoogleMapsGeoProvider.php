@@ -62,7 +62,7 @@ class GoogleMapsGeoProvider implements GeoProvider
         return is_object($decoded)
             ? $decoded
             : (object) [
-                'status' => 'UNKNOWN_ERROR',
+                'status' => GeoProvider::STATUS_UNREADABLE,
                 'results' => [],
                 'error_message' => 'Google Maps returned a response that is not JSON.',
                 'errorMessage' => 'Google Maps returned a response that is not JSON.',

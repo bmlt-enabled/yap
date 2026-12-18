@@ -187,10 +187,13 @@ class BmltGeoProvider implements GeoProvider
                 'BMLT Geo rate limit reached for this API key (HTTP 429).' . $retryText,
                 $messageField
             ),
+            // geo-api answers 503 both when Google's quota is used up and
+            // when the same lookup is already in progress, so pass on its
+            // reason rather than guessing which.
             503 => $this->failure(
                 $path,
                 'OVER_QUERY_LIMIT',
-                sprintf('BMLT Geo is over its upstream quota (HTTP 503: %s).', $reason ?? 'service unavailable') . $retryText,
+                sprintf('BMLT Geo is temporarily unavailable (HTTP 503: %s).', $reason ?? 'service unavailable') . $retryText,
                 $messageField
             ),
             default => $this->failure(
@@ -207,7 +210,7 @@ class BmltGeoProvider implements GeoProvider
         $decoded = json_decode($response->body());
 
         if (!is_object($decoded)) {
-            return $this->failure($path, 'UNKNOWN_ERROR', 'BMLT Geo returned a response that is not JSON.', $messageField);
+            return $this->failure($path, GeoProvider::STATUS_UNREADABLE, 'BMLT Geo returned a response that is not JSON.', $messageField);
         }
 
         if ($path === '/api/timezone') {

@@ -53,6 +53,11 @@ services:
         value: https://latest.aws.bmlt.app/main_server
       - key: GOOGLE_MAPS_API_KEY
         sync: false
+      # Or use BMLT Geo instead of Google Maps: set BMLT_GEO_API_KEY and
+      # YAP_SETTING_GEOCODING_PROVIDER=bmlt_geo, and leave GOOGLE_MAPS_API_KEY
+      # empty. See https://yap.bmlt.app/general/geocoding-providers
+      - key: BMLT_GEO_API_KEY
+        sync: false
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN
