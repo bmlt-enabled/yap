@@ -42,8 +42,14 @@ class FakeRehearsalWorld implements Telephony, Robot
     /** @var list<RobotEvent> */
     public array $events = [];
 
-    /** @var array<string, string> conference sid => name */
+    /** @var array<string, array{name: string, numbers: list<string>}> conference sid => name and the numbers of its participants' calls */
     public array $conferences = [];
+
+    /** @var list<array{at: int, then: Closure}> things that happen later, run when the clock gets there */
+    private array $scheduled = [];
+
+    /** Look numbers up the way Twilio's PhoneNumber filter does, partial matches included. */
+    public bool $partialNumberLookup = false;
 
     public bool $resetCalled = false;
 
@@ -100,6 +106,25 @@ class FakeRehearsalWorld implements Telephony, Robot
         $this->hooks['sms'][] = $hook;
 
         return $this;
+    }
+
+    /** Do $then $seconds from now (the faked clock), e.g. a text that arrives late. */
+    public function later(int $seconds, Closure $then): self
+    {
+        $this->scheduled[] = ['at' => Carbon::now()->getTimestamp() + $seconds, 'then' => $then];
+
+        return $this;
+    }
+
+    private function runDue(): void
+    {
+        $now = Carbon::now()->getTimestamp();
+        foreach ($this->scheduled as $i => $item) {
+            if ($item['at'] <= $now) {
+                unset($this->scheduled[$i]);
+                ($item['then'])();
+            }
+        }
     }
 
     /** $sid hears $text (a transcription callback reaches the robot). */
@@ -189,6 +214,7 @@ class FakeRehearsalWorld implements Telephony, Robot
 
     public function messages(?string $from, ?string $to, DateTimeInterface $since): array
     {
+        $this->runDue();
         return array_values(array_reverse(array_filter(
             $this->messages,
             fn (MessageInfo $m) => ($from === null || $m->from === $from) && ($to === null || $m->to === $to)
@@ -198,6 +224,14 @@ class FakeRehearsalWorld implements Telephony, Robot
 
     public function findNumber(string $phoneNumber): ?NumberConfig
     {
+        if ($this->partialNumberLookup) {
+            foreach ($this->numbers as $number => $config) {
+                if (str_starts_with($number, $phoneNumber)) {
+                    return clone $config;
+                }
+            }
+        }
+
         return isset($this->numbers[$phoneNumber]) ? clone $this->numbers[$phoneNumber] : null;
     }
 
@@ -230,9 +264,16 @@ class FakeRehearsalWorld implements Telephony, Robot
         return ['service' => 'Rehearsal (MG00000000000000000000000000000000)', 'campaign' => 'LOW_VOLUME', 'status' => 'VERIFIED'];
     }
 
-    public function liveConferences(DateTimeInterface $since): array
+    public function liveConferences(DateTimeInterface $since, array $numbers): array
     {
-        return $this->conferences;
+        $live = [];
+        foreach ($this->conferences as $sid => $conference) {
+            if (array_intersect($conference['numbers'], $numbers) !== []) {
+                $live[$sid] = $conference['name'];
+            }
+        }
+
+        return $live;
     }
 
     public function endConference(string $sid): void
@@ -264,6 +305,7 @@ class FakeRehearsalWorld implements Telephony, Robot
 
     public function events(int $after = 0): array
     {
+        $this->runDue();
         return array_values(array_filter($this->events, fn (RobotEvent $e) => $e->seq > $after));
     }
 

@@ -65,6 +65,8 @@ Retries and failures:
 
 - **One retry.** A row that fails once is retried. If it then passes, it reports **FLAKY**, not PASS.
 - **Every row stands alone.** It leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`.
+- **Only a full pass is a pass.** A row passes only when every one of its scenarios ran and passed. A row with a skipped scenario, or one only partly run (for example `-- meeting-search` without `voice-location-search`), is **incomplete**. The run exits non-zero unless every row that ran passed in full. The report's verdict line says the same as the exit code.
+- **Nothing else on the account is touched.** Cleanup hangs up the calls the harness placed, and ends only conferences that one of the four numbers is in. A live helpline's calls and conferences on the same account are left alone.
 - **A failing install still runs the rest.** If the fresh install fails (see [Known findings](#known-findings)), the harness gets the schema up the way `artisan` would, says so in the report, and runs the other rows. Row 0 still fails.
 
 ## One-time setup
@@ -78,14 +80,20 @@ The rehearsal needs four numbers on one account: a helpline, a caller, and two v
 - **Let the numbers handle their own texts.** If the numbers are in a Messaging Service, set its incoming messages to *Defer to sender's webhook*. Otherwise the service's webhook gets the texts and the SMS rows can't run. The harness checks this and skips those rows, saying why.
 - **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
 
-The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. It writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted. If a run dies too hard to clean up, restore by hand:
+The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. Each number Twilio finds must be exactly the one configured (Twilio's lookup also matches partial numbers) and not a protected number. The harness writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted:
+
+- `yap:rehearse` restores them when the run ends, or fails.
+- `rehearse.sh` restores them from the snapshot when it is interrupted (Ctrl-C, or a cancelled or timed-out CI job).
+- In CI, a last `if: always()` step restores them if both were cut short.
+
+The snapshot is deleted only once a restore has succeeded. While one is left over, the next run refuses to start, so it can never record the previous run's staging URLs as the originals. To restore by hand:
 
 ```bash
 cd src
 php artisan yap:rehearse --restore-numbers=/path/to/number-snapshot.json
 ```
 
-`rehearse.sh` keeps the snapshot (`number-snapshot.json`) in its work folder until it has been restored. Locally that folder is under `docker/rehearsal/.work/`; in CI it is the runner's temp folder. When the restore fails, `rehearse.sh` prints the path.
+Locally the snapshot is `docker/rehearsal/.work/number-snapshot.json` (set `REHEARSAL_SNAPSHOT` to move it). In CI it is in the runner's temp folder, and it is never uploaded. When a restore fails, `rehearse.sh` prints the path.
 
 ### ngrok
 
@@ -136,7 +144,7 @@ Restrict the environment to protected branches or to required reviewers. The wor
 
 Each run writes:
 
-- `rehearsal-report.md`: the table of rows (PASS / FAIL / FLAKY / SKIP) with each row's checks, and the evidence folded under it. It is also added to the job summary.
+- `rehearsal-report.md`: the verdict, the table of rows (pass / fail / flaky / skipped / incomplete) with each row's checks, and the evidence folded under it. It is also added to the job summary.
 - `rehearsal-junit.xml`, and `admin-ui-junit.xml` for the admin spec.
 - `staging-apache.log` and `staging-laravel.log`, from the staging container.
 - `database-upgrade.json`, in upgrade mode only.
@@ -145,7 +153,7 @@ Everything is redacted before it is written:
 
 - Phone numbers become their role (`[helpline]`, `[volunteerFemale]` …).
 - The account SID becomes `AC[account]`.
-- Tokens become `[secret]`.
+- Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the Google Maps key (yap puts it in request URLs, which end up in error messages) and the ngrok token.
 
 Playwright takes no screenshots or traces unless `REHEARSAL_SCREENSHOTS` is set, because the admin pages show phone numbers. The CI artifact can be kept as it is.
 
@@ -173,10 +181,19 @@ The staging container:
 1. unpacks the old code
 2. restores the dump into its own MariaDB
 3. replaces the code with the release
-4. writes `config.php` from the old one, but with the rehearsal's Twilio account and database, so nothing points at the production account
-5. runs System Health's one-time database upgrade
+4. writes `config.php` from the old one, minus anything that reaches a real person or account:
+   - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's
+   - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
+5. starts the release, whose first request upgrades the copied database
+6. runs System Health's one-time database upgrade
+7. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.sh`):
+   - every service body's call handling, volunteers, groups and setting overrides (including per-service-body Twilio credentials)
+   - call records (dialback rings a caller found by PIN there)
+   - conference participants, chat sessions and alerts
 
-Then the rows run as usual.
+   The tables stay, upgraded. Only their rows go.
+
+Then the rows run as usual, against the rehearsal's own service body. `yap:rehearse` refuses to point any number at an upgraded copy that step 7 hasn't cleared.
 
 **Real production data never goes into CI, artifacts or the repository.** `rehearse.sh` refuses `--upgrade` when it runs in GitHub Actions. Keep the report directory local, and delete the containers (the default, without `--keep`) when you are done.
 

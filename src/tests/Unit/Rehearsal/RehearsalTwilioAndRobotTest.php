@@ -51,6 +51,14 @@ describe('TwilioTelephony', function () {
             ->and($http->requests[0]['params'])->toMatchArray(['PhoneNumber' => '+15550000001']);
     });
 
+    test('a number lookup only accepts the exact number, not Twilio\'s partial matches', function () {
+        $http = new RecordingTwilioHttp([[200, ['incoming_phone_numbers' => [[
+            'sid' => 'PN9', 'phone_number' => '+15550000019', 'voice_url' => 'https://prod.example/index.php', 'trunk_sid' => null,
+        ]], 'next_page_uri' => null]]]);
+
+        expect(twilioTelephony($http)->findNumber('+1555000001'))->toBeNull();
+    });
+
     test('hanging up a call that already ended is not an error', function () {
         $http = new RecordingTwilioHttp([[400, ['code' => 21220, 'message' => 'Call is not in-progress. Cannot redirect.', 'status' => 400]]]);
 
@@ -149,6 +157,25 @@ describe('NumberGuard', function () {
         $this->guard->snapshot(['helpline' => '+15550000001', 'caller' => '+15550000050'], $this->file);
     })->throws(RehearsalFailed::class, '+15550000050 (caller) is not an incoming phone number on this Twilio account');
 
+    test('refuses a number Twilio resolved to a different one, such as a partial match', function () {
+        $this->world->partialNumberLookup = true;
+        $this->guard->snapshot(['helpline' => '+1555000009'], $this->file);
+    })->throws(RehearsalFailed::class, 'found +15550000099, a different number');
+
+    test('refuses a number that resolves to a protected one', function () {
+        $this->guard->snapshot(['helpline' => '+15550000099'], $this->file, ['+15550000099']);
+    })->throws(RehearsalFailed::class, 'is in REHEARSAL_PROTECTED_NUMBERS');
+
+    test('never replaces a snapshot an earlier run left behind', function () {
+        mkdir(dirname($this->file), 0700, true);
+        file_put_contents($this->file, '{"helpline":"the original configuration"}');
+
+        expect(fn () => $this->guard->snapshot(['helpline' => '+15550000001'], $this->file))
+            ->toThrow(RehearsalFailed::class, 'An earlier run left the numbers\' original configuration');
+        expect(file_get_contents($this->file))->toBe('{"helpline":"the original configuration"}')
+            ->and($this->world->numberUpdates)->toBe([]);
+    });
+
     test('refuses a number on a SIP trunk', function () {
         $this->world->numbers['+15550000001']->trunkSid = 'TK123';
         $this->guard->snapshot(['helpline' => '+15550000001'], $this->file);
@@ -235,5 +262,43 @@ describe('the rehearsal robot', function () {
 
     test('serves a playable tone for the custom extensions greeting', function () {
         expect(Audio::format(YapRehearsalRobot\tone()))->toBe('wav');
+    });
+});
+
+describe('write-config.php', function () {
+    test('an upgraded copy keeps its settings but not what dials, texts or logs in somewhere real', function () {
+        $dir = sys_get_temp_dir() . '/rehearsal-config-' . uniqid();
+        mkdir($dir);
+        file_put_contents("{$dir}/old.php", implode("\n", [
+            '<?php',
+            'static $title = "Old helpline";',
+            'static $bmlt_root_server = "https://production.example/main_server";',
+            'static $bmlt_username = "prod-user";',
+            'static $twilio_account_sid = "ACprod";',
+            'static $helpline_fallback = "+15550001111";',
+            'static $custom_extensions = [1 => "+15550002222"];',
+            'static $some_contact = "(555) 000-3333";',
+            'static $language = "en-US";',
+        ]));
+        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'PATH' => getenv('PATH')];
+
+        $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, $env);
+        $log = stream_get_contents($pipes[2]);
+        proc_close($process);
+        $written = (static function (string $file) {
+            include $file;
+
+            return get_defined_vars();
+        })("{$dir}/config.php");
+        array_map('unlink', glob("{$dir}/*"));
+        rmdir($dir);
+
+        expect($written)->toMatchArray([
+            'title' => 'Old helpline',
+            'language' => 'en-US',
+            'bmlt_root_server' => 'https://rehearsal.example/main_server',
+            'twilio_account_sid' => 'ACrehearsal',
+        ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'bmlt_username'])
+            ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
 });

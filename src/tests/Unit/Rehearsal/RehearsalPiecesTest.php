@@ -2,7 +2,10 @@
 
 use App\Rehearsal\Audio;
 use App\Rehearsal\LegTwiml;
+use App\Rehearsal\Outcome;
 use App\Rehearsal\Redactor;
+use App\Rehearsal\Report;
+use App\Rehearsal\ScenarioResult;
 use App\Rehearsal\RehearsalConfig;
 use App\Rehearsal\Scenarios\RehearsalRegistry;
 use App\Rehearsal\Transcript;
@@ -119,12 +122,55 @@ describe('LegTwiml', function () {
 });
 
 describe('Redactor', function () {
+    test('masks the Google Maps key and the ngrok token, which the staging install is given', function () {
+        $config = new RehearsalConfig(otherSecrets: ['AIzaSyRehearsalKey123', 'ngrok-token-456789']);
+
+        expect((new Redactor($config))->redact('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=AIzaSyRehearsalKey123 failed; ngrok ngrok-token-456789'))
+            ->toBe('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=[secret] failed; ngrok [secret]');
+    });
+
     test('replaces the numbers with their role and masks secrets', function () {
         $redactor = new Redactor(rehearsalConfig());
         $text = 'Calling +15550000003 from 15550000001 (555) 5550000002 sid AC11111111111111111111111111111111 token auth-token-abcdef url %2B15550000004';
 
         expect($redactor->redact($text))
             ->toBe('Calling [volunteerMale] from [helpline] (555) [caller] sid AC[account] token [secret] url [volunteerFemale]');
+    });
+});
+
+describe('Report', function () {
+    $report = fn (array $statuses) => new Report(array_map(
+        fn (string $scenario, string $status) => new ScenarioResult($scenario, $scenario, $status, new Outcome()),
+        array_keys($statuses),
+        $statuses,
+    ), new Redactor(rehearsalConfig()));
+
+    test('a row passes only when every one of its scenarios ran and passed', function () use ($report) {
+        $full = $report(['meeting-search' => ScenarioResult::PASS, 'voice-location-search' => ScenarioResult::FLAKY]);
+        expect($full->passed())->toBeTrue()
+            ->and($full->markdown())->toContain('| 1 | Meeting search by zip, by city voice input and by province; result count and format | ⚠️ pass (flaky) |')
+            ->toContain('**Verdict:** ✅ pass');
+    });
+
+    test('a row only partly run is incomplete, and the run is not a pass', function () use ($report) {
+        $partial = $report(['meeting-search' => ScenarioResult::PASS]);
+        expect($partial->passed())->toBeFalse()
+            ->and($partial->markdown())->toContain('| ⚠️ incomplete | `meeting-search` ✅ pass, `voice-location-search` — |')
+            ->toContain('**Verdict:** ❌ not a pass');
+    });
+
+    test('a row with a skipped scenario is incomplete, and the run is not a pass', function () use ($report) {
+        $skipped = $report(['admin-voicemail' => ScenarioResult::PASS, 'admin-reports' => ScenarioResult::SKIP, 'system-health' => ScenarioResult::PASS]);
+        expect($skipped->passed())->toBeFalse()
+            ->and($skipped->markdown())->toContain('| ⚠️ incomplete | `admin-voicemail` ✅ pass, `admin-reports` ⏭️ skipped, `system-health` ✅ pass |');
+    });
+
+    test('skipped SMS rows are not a pass', function () use ($report) {
+        expect($report(['sms-meeting-search' => ScenarioResult::SKIP, 'dialback' => ScenarioResult::SKIP])->passed())->toBeFalse();
+    });
+
+    test('re-running one whole row can pass on its own', function () use ($report) {
+        expect($report(['dialback' => ScenarioResult::PASS])->passed())->toBeTrue();
     });
 });
 

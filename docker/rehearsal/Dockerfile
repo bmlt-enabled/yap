@@ -16,10 +16,11 @@ COPY apache.conf /etc/apache2/sites-available/000-default.conf
 COPY robot/ /opt/yap-rehearsal/robot/
 COPY write-config.php /usr/local/bin/yap-rehearsal-write-config.php
 COPY entrypoint.sh /usr/local/bin/yap-rehearsal-entrypoint
+COPY sanitize.sh /usr/local/bin/yap-rehearsal-sanitize
 # Set modes here: COPY keeps the checkout's, which a umask of 077 makes
 # unreadable to www-data.
 RUN chmod 0644 /etc/apache2/sites-available/000-default.conf /opt/yap-rehearsal/robot/*.php \
-    && chmod 0755 /opt/yap-rehearsal/robot /usr/local/bin/yap-rehearsal-entrypoint \
+    && chmod 0755 /opt/yap-rehearsal/robot /usr/local/bin/yap-rehearsal-entrypoint /usr/local/bin/yap-rehearsal-sanitize \
     && chmod 0644 /usr/local/bin/yap-rehearsal-write-config.php \
     && mkdir -p /var/tmp/yap-rehearsal-robot \
     && chown www-data:www-data /var/tmp/yap-rehearsal-robot

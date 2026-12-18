@@ -10,10 +10,14 @@
  * YAP_SETTING_<NAME>, JSON-decoded when it parses).
  *
  * Upgrade rehearsal (section 3 of #1685): pass the 4.5.3 install's config.php
- * as the second argument. Its settings are kept, but everything that would
- * reach the outside world is replaced so a copy of a live helpline can never
- * email, text or write anywhere real: the database is the container's, email
- * goes to Mailpit, and Twilio is the rehearsal account. A config.php declares
+ * as the second argument. Its settings are kept, except what would reach a
+ * real person or account: the database is the container's, email goes to
+ * Mailpit, Twilio is the rehearsal account, the BMLT root server is the
+ * rehearsal's, and the settings that dial or text a number of their own
+ * (fallbacks, custom extensions, Twilio API keys, and any other setting whose
+ * value holds a phone number) are dropped. The copy's database holds contacts
+ * too: sanitize.sh clears them once the release has upgraded it, and
+ * yap:rehearse refuses to run on an upgraded copy until it has. A config.php declares
  * its settings as `static $name = ...;`, which can't be redeclared, so the file
  * is read and rewritten rather than appended to.
  */
@@ -55,11 +59,49 @@ $forced = [
 // Kept from an existing config.php when it has them.
 $defaults = [
     'TITLE' => 'title',
-    'BMLT_ROOT_SERVER' => 'bmlt_root_server',
     'GOOGLE_MAPS_API_KEY' => 'google_maps_api_key',
     'BMLT_USERNAME' => 'bmlt_username',
     'BMLT_PASSWORD' => 'bmlt_password',
 ];
+
+// Never kept from an existing config.php: each dials, texts or logs in
+// somewhere real. The BMLT root server is the rehearsal's (forced below), so
+// the old install's BMLT login goes with it.
+$dropped = [
+    'custom_extensions', 'fallback_number', 'helpline_fallback', 'helpline_bmlt_root_server', 'sms_blackhole',
+    'twilio_api_key', 'twilio_api_secret', 'twilio_twiml_app_sid', 'bmlt_username', 'bmlt_password',
+];
+foreach ($dropped as $name) {
+    if (array_key_exists($name, $settings)) {
+        unset($settings[$name]);
+        fwrite(STDERR, "rehearsal: dropped {$name} from the old config.php\n");
+    }
+}
+// Nor any other setting with a phone number in it.
+$holdsNumber = function (mixed $value) use (&$holdsNumber): bool {
+    if (is_array($value)) {
+        foreach ($value as $item) {
+            if ($holdsNumber($item)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    return is_string($value) && preg_match('/\+?\d[\d\s().-]{8,}\d/', $value) === 1;
+};
+foreach ($settings as $name => $value) {
+    if (!str_starts_with($name, 'mysql_') && $holdsNumber($value)) {
+        unset($settings[$name]);
+        fwrite(STDERR, "rehearsal: dropped {$name} from the old config.php (it holds a phone number)\n");
+    }
+}
+// The rehearsal's BMLT root server, in both modes: the service body and zip
+// it seeds and searches belong to it.
+if (($root = getenv('BMLT_ROOT_SERVER')) !== false && $root !== '') {
+    $settings['bmlt_root_server'] = $root;
+}
 
 foreach ($forced as $env => $name) {
     $value = getenv($env);

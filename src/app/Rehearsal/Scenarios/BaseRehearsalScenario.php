@@ -109,10 +109,17 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
      * not deliver fails at once, with Twilio's reason (an unregistered A2P
      * sender is error 30034).
      *
+     * With $settle, it also waits until no new matching text has appeared
+     * for $settle seconds: a search answered by several texts is then judged
+     * on all of them, and none of them is left to be mistaken for the reply
+     * to whatever is sent next.
+     *
      * @return list<MessageInfo> the texts that arrived, oldest first
      */
-    protected function waitForTexts(Rehearsal $rehearsal, string $from, string $to, \DateTimeImmutable $since, string $what, int $atLeast = 1, int $timeout = 60, ?callable $filter = null): array
+    protected function waitForTexts(Rehearsal $rehearsal, string $from, string $to, \DateTimeImmutable $since, string $what, int $atLeast = 1, int $timeout = 60, ?callable $filter = null, int $settle = 0): array
     {
+        $seen = -1;
+        $quietSince = null;
         $last = [];
         $matching = function () use ($rehearsal, $from, $to, $since, $filter, &$last): array {
             return $last = array_values(array_filter(
@@ -121,7 +128,7 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
             ));
         };
 
-        return $rehearsal->waitFor($what, $timeout, function () use ($matching, $atLeast, $from, $to, $rehearsal) {
+        return $rehearsal->waitFor($what, $timeout + $settle, function () use ($matching, $atLeast, $from, $to, $rehearsal, $settle, &$seen, &$quietSince) {
             $texts = $matching();
             $failed = array_values(array_filter($texts, fn (MessageInfo $m) => $m->failed()));
             if ($failed !== []) {
@@ -135,8 +142,13 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
             }
             $arrived = array_values(array_filter($texts, fn (MessageInfo $m) => $m->arrived()));
             $pending = count($texts) - count($arrived);
+            if (count($texts) !== $seen) {
+                $seen = count($texts);
+                $quietSince = \Illuminate\Support\Carbon::now();
+            }
+            $settled = $quietSince->diffInSeconds(\Illuminate\Support\Carbon::now(), true) >= $settle;
 
-            return count($arrived) >= $atLeast && $pending === 0 ? array_reverse($arrived) : null;
+            return count($arrived) >= $atLeast && $pending === 0 && $settled ? array_reverse($arrived) : null;
         }, function () use (&$last) {
             $pending = array_filter($last, fn (MessageInfo $m) => !$m->arrived());
             if ($last === []) {

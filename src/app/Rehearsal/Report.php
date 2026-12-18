@@ -16,12 +16,19 @@ use DOMDocument;
  */
 class Report
 {
+    /** Part of a row passed, but part was skipped or not run: not a pass. */
+    public const INCOMPLETE = 'incomplete';
+
+    /** None of the row's scenarios was run (a run of other rows only). */
+    public const NOT_RUN = 'not run';
+
     private const ICONS = [
         ScenarioResult::PASS => '✅ pass',
         ScenarioResult::FLAKY => '⚠️ pass (flaky)',
         ScenarioResult::FAIL => '❌ fail',
         ScenarioResult::SKIP => '⏭️ skipped',
-        'not run' => '— not run',
+        self::INCOMPLETE => '⚠️ incomplete',
+        self::NOT_RUN => '— not run',
     ];
 
     /** @param list<ScenarioResult> $results */
@@ -34,12 +41,20 @@ class Report
     ) {
     }
 
-    /** Overall status of a checklist row from its scenarios' results. */
-    public static function rowStatus(array $results): string
+    /**
+     * A checklist row's status from its scenarios' results (scenario name =>
+     * result, for the scenarios that ran). A row passes only when every one
+     * of its scenarios ran and passed; one that was skipped or not run
+     * leaves the row incomplete, never a pass.
+     *
+     * @param list<string> $scenarios the row's scenarios
+     * @param array<string, ScenarioResult> $byScenario
+     */
+    public static function rowStatus(array $scenarios, array $byScenario): string
     {
-        $statuses = array_map(fn (ScenarioResult $r) => $r->status, $results);
-        if ($statuses === []) {
-            return 'not run';
+        $statuses = array_map(fn (string $s) => isset($byScenario[$s]) ? $byScenario[$s]->status : self::NOT_RUN, $scenarios);
+        if (array_unique($statuses) === [self::NOT_RUN]) {
+            return self::NOT_RUN;
         }
         if (in_array(ScenarioResult::FAIL, $statuses, true)) {
             return ScenarioResult::FAIL;
@@ -47,17 +62,32 @@ class Report
         if (array_unique($statuses) === [ScenarioResult::SKIP]) {
             return ScenarioResult::SKIP;
         }
-        if (in_array(ScenarioResult::SKIP, $statuses, true)) {
-            return ScenarioResult::FAIL; // part of the row was never checked
+        if (in_array(ScenarioResult::SKIP, $statuses, true) || in_array(self::NOT_RUN, $statuses, true)) {
+            return self::INCOMPLETE;
         }
 
         return in_array(ScenarioResult::FLAKY, $statuses, true) ? ScenarioResult::FLAKY : ScenarioResult::PASS;
     }
 
+    /**
+     * True when the table shows nothing but passes: no scenario (or setup,
+     * or the restore) failed, and every row that ran passed in full. A
+     * skipped row, or a row only partly run, is not a pass.
+     */
     public function passed(): bool
     {
+        $byScenario = [];
         foreach ($this->results as $result) {
             if ($result->status === ScenarioResult::FAIL) {
+                return false;
+            }
+            $byScenario[$result->scenario] = $result;
+        }
+        if ($byScenario === []) {
+            return false;
+        }
+        foreach (RehearsalRegistry::ROWS as [, $scenarios]) {
+            if (!in_array(self::rowStatus($scenarios, $byScenario), [ScenarioResult::PASS, ScenarioResult::FLAKY, self::NOT_RUN], true)) {
                 return false;
             }
         }
@@ -76,18 +106,20 @@ class Report
         foreach ($this->context as $label => $value) {
             $out[] = "- **{$label}:** {$value}";
         }
+        $out[] = '- **Verdict:** ' . ($this->passed()
+            ? '✅ pass: every row that ran passed in full'
+            : '❌ not a pass: a row failed, was skipped or was only partly run, or setup or the restore failed');
         $out[] = '';
         $out[] = '| # | Checklist row (#1685 §2; 0 is the install) | Result | Scenarios |';
         $out[] = '|---|---|---|---|';
         $i = -1;
         foreach (RehearsalRegistry::ROWS as [$text, $scenarios]) {
             $i++;
-            $rowResults = array_values(array_filter(array_map(fn (string $s) => $byScenario[$s] ?? null, $scenarios)));
             $names = implode(', ', array_map(
                 fn (string $s) => isset($byScenario[$s]) ? sprintf('`%s` %s', $s, self::ICONS[$byScenario[$s]->status]) : "`{$s}` —",
                 $scenarios,
             ));
-            $out[] = sprintf('| %d | %s | %s | %s |', $i, self::cell($text), self::ICONS[self::rowStatus($rowResults)], $names);
+            $out[] = sprintf('| %d | %s | %s | %s |', $i, self::cell($text), self::ICONS[self::rowStatus($scenarios, $byScenario)], $names);
         }
 
         foreach ($this->notes as $note) {

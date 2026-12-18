@@ -267,7 +267,10 @@ class Rehearsal
         return null;
     }
 
-    /** Hang up every call the harness placed that is still up, and end conferences it caused. */
+    /**
+     * Hang up every call the harness placed that is still up, and end the
+     * conferences its numbers are in. Nothing else on the account is touched.
+     */
     public function cleanUp(): void
     {
         foreach (array_keys($this->placed) as $sid) {
@@ -282,7 +285,7 @@ class Rehearsal
         $this->placed = [];
 
         try {
-            foreach ($this->telephony->liveConferences($this->startedAt) as $sid => $name) {
+            foreach ($this->telephony->liveConferences($this->startedAt, array_values($this->config->numbers())) as $sid => $name) {
                 $this->telephony->endConference($sid);
                 $this->log("  ended leftover conference {$name} ({$sid})");
             }

@@ -53,8 +53,15 @@ interface Telephony
      */
     public function smsCampaign(string $numberSid): ?array;
 
-    /** In-progress conferences created at or after $since: sid => friendly name. */
-    public function liveConferences(DateTimeInterface $since): array;
+    /**
+     * In-progress conferences created at or after $since that one of
+     * $numbers is in (a participant's call is to or from it): sid => friendly
+     * name. Other conferences on the account, such as a live helpline's,
+     * are never returned.
+     *
+     * @param list<string> $numbers
+     */
+    public function liveConferences(DateTimeInterface $since, array $numbers): array;
 
     public function endConference(string $sid): void;
 }

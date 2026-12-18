@@ -5,11 +5,14 @@
 #   1. fetch the release zip (a tag, a URL or a file),
 #   2. start the staging environment (docker-compose.yml: the zip on PHP 8.3 +
 #      Apache, MariaDB 10.6, Mailpit, ngrok),
-#   3. upgrade mode only: run System Health's one-time database upgrade,
+#   3. upgrade mode only: run System Health's one-time database upgrade, then
+#      clear the copy's real contacts and credentials (sanitize.sh),
 #   4. run php artisan yap:rehearse against it from this checkout,
 #   5. run the admin UI spec (Playwright) against it, unless --no-admin-ui,
-#   6. keep the report, JUnit and the staging logs (phone numbers redacted),
-#   7. tear it all down, unless --keep.
+#   6. restore the numbers if the run was cut short (also on Ctrl-C or a
+#      cancelled CI job), keeping the snapshot until a restore succeeds,
+#   7. keep the report, JUnit and the staging logs (numbers, secrets redacted),
+#   8. tear it all down, unless --keep.
 #
 # usage: docker/rehearsal/rehearse.sh [options] [-- yap:rehearse arguments]
 #   --release <tag|url|zip>   what to rehearse (default: $REHEARSAL_RELEASE)
@@ -53,7 +56,7 @@ while [[ $# -gt 0 ]]; do
         --no-admin-ui) ADMIN_UI=0; shift ;;
         --keep) KEEP=1; shift ;;
         --) shift; REHEARSE_ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
         *) echo "rehearse.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -66,7 +69,16 @@ WORK="$(mktemp -d "${RUNNER_TEMP:-$HERE/.work}/yap-rehearsal.XXXXXX")"
 REPORT_DIR="${REPORT_DIR:-$PWD/rehearsal-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$REPORT_DIR"
 REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
-export REHEARSAL_SNAPSHOT="$WORK/number-snapshot.json"
+# The numbers' original configuration, kept outside $WORK so nothing deletes
+# it until a restore has succeeded. CI sets REHEARSAL_SNAPSHOT under
+# runner.temp, where the workflow's always() step can restore from it.
+export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}"
+if [[ -e "$REHEARSAL_SNAPSHOT" ]]; then
+    echo "rehearse.sh: an earlier run left the numbers' original configuration in $REHEARSAL_SNAPSHOT." >&2
+    echo "  Restore it first: (cd src && php artisan yap:rehearse --restore-numbers=$REHEARSAL_SNAPSHOT)" >&2
+    rm -rf "$WORK"
+    exit 1
+fi
 
 # --- the release zip ----------------------------------------------------------
 if [[ -f "$RELEASE" ]]; then
@@ -115,34 +127,49 @@ YAP_PORT="${REHEARSAL_YAP_PORT:-8080}"
 LOCAL_URL="http://127.0.0.1:${YAP_PORT}"
 NGROK_API="http://127.0.0.1:${REHEARSAL_NGROK_API_PORT:-4040}"
 
-# Keep the rehearsal's own numbers out of anything saved.
+# Keep the rehearsal's numbers and every secret out of anything saved: the
+# report directory is uploaded as an artifact of a public repository. Literal
+# replacement (no regex), longest first.
 redact() {
-    local sed_args=() var number
-    for var in REHEARSAL_HELPLINE_NUMBER REHEARSAL_CALLER_NUMBER REHEARSAL_VOLUNTEER_MALE_NUMBER REHEARSAL_VOLUNTEER_FEMALE_NUMBER; do
-        number="${!var:-}"
-        [[ -n "$number" ]] || continue
-        number="${number#+}"
-        sed_args+=(-e "s/+\{0,1\}${number}/[${var#REHEARSAL_}]/g")
-        [[ ${#number} -eq 11 && "$number" == 1* ]] && sed_args+=(-e "s/${number:1}/[${var#REHEARSAL_}]/g")
-    done
-    for var in REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN REHEARSAL_ROBOT_TOKEN REHEARSAL_ADMIN_PASSWORD; do
-        [[ -n "${!var:-}" ]] && sed_args+=(-e "s/${!var}/[secret]/g")
-    done
-    if [[ ${#sed_args[@]} -gt 0 ]]; then sed "${sed_args[@]}"; else cat; fi
+    perl -e '
+        my @pairs;
+        for my $var (qw(REHEARSAL_HELPLINE_NUMBER REHEARSAL_CALLER_NUMBER REHEARSAL_VOLUNTEER_MALE_NUMBER REHEARSAL_VOLUNTEER_FEMALE_NUMBER)) {
+            my $n = $ENV{$var} // ""; $n =~ s/^\+//; next if $n eq "";
+            (my $label = $var) =~ s/^REHEARSAL_//;
+            push @pairs, ["+$n", "[$label]"], ["%2B$n", "[$label]"], [$n, "[$label]"];
+            push @pairs, [substr($n, 1), "[$label]"] if length($n) == 11 && $n =~ /^1/;
+        }
+        for my $var (qw(REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN REHEARSAL_ROBOT_TOKEN REHEARSAL_ADMIN_PASSWORD
+                        REHEARSAL_GOOGLE_MAPS_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_PASSWORD)) {
+            my $s = $ENV{$var} // ""; push @pairs, [$s, "[secret]"] if length($s) >= 6;
+        }
+        @pairs = sort { length($b->[0]) <=> length($a->[0]) } @pairs;
+        while (my $line = <STDIN>) { $line =~ s/\Q$_->[0]\E/$_->[1]/g for @pairs; print $line; }
+    '
+}
+
+restore_numbers() {
+    [[ -f "$REHEARSAL_SNAPSHOT" ]] || return 0
+    echo "== restoring the numbers from $REHEARSAL_SNAPSHOT"
+    # shellcheck disable=SC2209 # an environment prefix, not an assignment
+    if (cd "$SRC" && ENVIRONMENT=test php artisan yap:rehearse --restore-numbers="$REHEARSAL_SNAPSHOT"); then
+        rm -f "$REHEARSAL_SNAPSHOT"
+    else
+        echo "rehearse.sh: the numbers were NOT restored. Their original configuration is kept in $REHEARSAL_SNAPSHOT:" >&2
+        echo "  (cd src && php artisan yap:rehearse --restore-numbers=$REHEARSAL_SNAPSHOT)" >&2
+        return 1
+    fi
 }
 
 teardown() {
     local status=$?
     set +e
+    trap - INT TERM
+    # Numbers first: a cancelled CI job gets about ten seconds after its signal.
+    restore_numbers || status=1
     echo "== collecting staging logs"
     "${COMPOSE[@]}" logs --no-color yap 2>&1 | redact > "$REPORT_DIR/staging-apache.log"
     "${COMPOSE[@]}" exec -T yap sh -c 'cat storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"
-    # A run killed before yap:rehearse restored the numbers leaves its snapshot.
-    if [[ -f "$REHEARSAL_SNAPSHOT" ]]; then
-        echo "== restoring the numbers from the snapshot"
-        (cd "$SRC" && ENVIRONMENT=test php artisan yap:rehearse --restore-numbers="$REHEARSAL_SNAPSHOT") || \
-            echo "rehearse.sh: restore the numbers by hand from $REHEARSAL_SNAPSHOT" >&2
-    fi
     if [[ "$KEEP" == "1" ]]; then
         echo "== left running (--keep): $LOCAL_URL, tear down with: ${COMPOSE[*]} down -v"
     else
@@ -152,6 +179,26 @@ teardown() {
     exit "$status"
 }
 trap teardown EXIT
+
+# Bash runs a trap only once its foreground command returns, so the long
+# steps run in the background and are waited for: a signal (a cancelled or
+# timed-out CI job) interrupts the wait, is passed on, and teardown restores
+# the numbers before the runner kills the job.
+CHILD=""
+on_signal() {
+    echo "rehearse.sh: interrupted; restoring the numbers" >&2
+    [[ -n "$CHILD" ]] && kill -TERM "$CHILD" 2>/dev/null
+    exit 130
+}
+trap on_signal INT TERM
+in_background() {
+    "$@" &
+    CHILD=$!
+    local rc=0
+    wait "$CHILD" || rc=$?
+    CHILD=""
+    return "$rc"
+}
 
 # --- start the staging environment --------------------------------------------
 echo "== starting the staging environment ($LABEL)"
@@ -194,28 +241,36 @@ if [[ "${REHEARSAL_UPGRADE:-0}" == "1" ]]; then
     curl -fsS -X POST -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" "$LOCAL_URL/api/v1/databaseSchema/upgrade" \
         | tee "$REPORT_DIR/database-upgrade.json"
     echo
+    # The copy is upgraded: now remove every real contact and credential in
+    # it, before any number points here. yap:rehearse refuses to run on an
+    # upgraded copy that wasn't.
+    echo "== clearing the copy's contacts and credentials"
+    "${COMPOSE[@]}" exec -T yap yap-rehearsal-sanitize
 fi
 
 # --- the rehearsal ------------------------------------------------------------
 status=0
-(
+rehearse() {
     cd "$SRC"
-    ENVIRONMENT=test php artisan yap:rehearse -v \
+    # shellcheck disable=SC2209 # an environment prefix, not an assignment
+    ENVIRONMENT=test exec php artisan yap:rehearse -v \
         --report-dir="$REPORT_DIR" \
         --snapshot="$REHEARSAL_SNAPSHOT" \
         --release="$LABEL" \
         "${REHEARSE_ARGS[@]+"${REHEARSE_ARGS[@]}"}"
-) || status=$?
+}
+in_background rehearse || status=$?
 
 # --- the admin UI, in a browser -----------------------------------------------
 if [[ "$ADMIN_UI" == "1" ]]; then
     if [[ -d "$SRC/node_modules/@playwright/test" ]]; then
         echo "== admin UI (Playwright)"
-        (
+        admin_ui() {
             cd "$SRC"
             BASE_URL="$LOCAL_URL" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$REPORT_DIR/admin-ui-junit.xml" \
-                npx playwright test -c playwright.rehearsal.config.js --output="$REPORT_DIR/admin-ui"
-        ) || status=1
+                exec npx playwright test -c playwright.rehearsal.config.js --output="$REPORT_DIR/admin-ui"
+        }
+        in_background admin_ui || status=1
     else
         echo "== admin UI skipped: run npm ci in src/ (and npx playwright install chromium) to include it"
     fi

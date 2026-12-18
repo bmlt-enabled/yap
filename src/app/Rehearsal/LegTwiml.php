@@ -8,9 +8,13 @@ namespace App\Rehearsal;
  *
  * A leg starts with start(): a live transcription of what it hears, then a
  * long hold. Every later step replaces the leg's TwiML through the calls API
- * with one action (press digits, speak) followed by another hold. A
- * <Start><Transcription> fork lives as long as the call, so the transcript
- * keeps flowing across those updates.
+ * with one action (press digits, speak) followed by another hold.
+ *
+ * Unverified assumption, to confirm on the first live run (see "Assumptions
+ * to verify" in docs/miscellaneous/rehearsal.md): a <Start><Transcription>
+ * fork lives as long as the call, so the transcript keeps flowing across
+ * those updates. If it stops at the first update, every update must start
+ * the transcription again.
  */
 class LegTwiml
 {

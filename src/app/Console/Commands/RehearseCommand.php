@@ -175,7 +175,15 @@ class RehearseCommand extends Command
         $rehearsal->admin->login();
         $say("✓ logged in to the staging admin API as {$rehearsal->config->adminUsername}");
 
-        $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot);
+        // An upgraded copy of a real install holds real volunteers, contacts
+        // and per-service-body Twilio credentials until sanitize.sh clears
+        // them; no number may point at it before then.
+        $install = $rehearsal->robot->install();
+        if (($install['mode'] ?? '') === 'upgrade' && empty($install['sanitized'])) {
+            throw new RehearsalFailed('The staging install is an upgraded copy of a real install whose contacts and credentials were not cleared (docker/rehearsal/sanitize.sh). Refusing to point any number at it.');
+        }
+
+        $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot, $rehearsal->config->protectedNumbers);
         $say('✓ recorded the configuration of the helpline, caller and both volunteer numbers');
 
         $handledBy = $rehearsal->telephony->inboundSmsHandledBy($rehearsal->numbers->sid('helpline'));
