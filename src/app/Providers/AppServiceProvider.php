@@ -3,10 +3,15 @@
 namespace App\Providers;
 
 use App\Auth\CustomUserProvider;
+use App\Constants\GeocodingProvider;
 use App\Listeners\RecordWebhookFailure;
 use App\Services\AuthenticationService;
 use App\Services\FakeTwilio\FakeTwilioMode;
 use App\Services\FakeTwilio\FakeTwilioStore;
+use App\Services\Geo\BmltGeoProvider;
+use App\Services\Geo\GeoProvider;
+use App\Services\Geo\GoogleMapsGeoProvider;
+use App\Services\SettingsService;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
@@ -21,7 +26,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register()
     {
-        //
+        // The geocoding_provider setting picks the service behind every
+        // location and time zone lookup. Bound, not a singleton, so it follows
+        // the SettingsService in the container (tests swap that per case).
+        // An unknown value falls back to Google; System Health reports it.
+        $this->app->bind(GeoProvider::class, function ($app) {
+            return $app->make(SettingsService::class)->geocodingProvider() === GeocodingProvider::BMLT_GEO
+                ? $app->make(BmltGeoProvider::class)
+                : $app->make(GoogleMapsGeoProvider::class);
+        });
     }
 
     /**

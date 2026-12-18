@@ -8,7 +8,7 @@ use RuntimeException;
 
 /**
  * Canned responses for the outbound HTTP the suite would otherwise make for
- * real - the BMLT root server and the Google Maps geocoder.
+ * real - the BMLT root server, the Google Maps geocoder and BMLT Geo.
  *
  * Everything the app fetches goes through App\Services\HttpService, which is
  * built entirely on the Http facade, so faking at the facade layer keeps the
@@ -89,6 +89,26 @@ class FakeHttp
     ];
 
     /**
+     * BMLT Geo search => the Google fixture its answer is built from.
+     *
+     * geo-api returns Google's geocoding body verbatim with `type` and
+     * `request` added, so the BMLT Geo stub serves these same files with those
+     * two fields added rather than keeping a second copy of every address.
+     * Anything else gets ZERO_RESULTS, as from Google.
+     */
+    private const BMLT_GEO_SEARCHES = [
+        'Raleigh, NC' => 'google/geocode-raleigh-nc.json',
+        'Buffalo, NY' => 'google/geocode-buffalo-ny.json',
+        'Brooklyn, NY' => 'google/geocode-brooklyn-ny.json',
+        'Brooklyn, NC' => 'google/geocode-brooklyn-nc.json',
+        'Geneva, NY' => 'google/geocode-geneva-ny.json',
+        '14456' => 'google/geocode-14456.json',
+        '27592' => 'google/geocode-27592.json',
+        '91409' => 'google/geocode-91409.json',
+        '98382' => 'google/geocode-98382.json',
+    ];
+
+    /**
      * Install the canned responses for the current test.
      *
      * Pass $overrides to change the response for a specific call. Because
@@ -119,6 +139,24 @@ class FakeHttp
                 );
             },
         ];
+
+        // BMLT Geo (geocoding_provider = bmlt_geo). Picked by the `search`
+        // query parameter, which a URL glob can't match reliably once encoded.
+        $stubs['*geo.aws.bmlt.app/api/geocode*'] = function (Request $request) {
+            $fixture = self::BMLT_GEO_SEARCHES[$request['search'] ?? ''] ?? 'google/geocode-no-results.json';
+            $body = json_decode(self::fixture($fixture), true);
+            $body['type'] = 'cache';
+            $body['request'] = [
+                'search' => $request['search'] ?? null,
+                'application' => $request['application'] ?? null,
+                'language' => 'en',
+                'referrer' => $request['referrer'] ?? null,
+                'region' => $request['region'] ?? null,
+            ];
+
+            return Http::response($body);
+        };
+        $stubs['*geo.aws.bmlt.app/api/timezone*'] = Http::response(self::fixture('bmlt-geo/timezone.json'));
 
         foreach (self::STUBS as $glob => $fixture) {
             $stubs[$glob] = Http::response(self::fixture($fixture));

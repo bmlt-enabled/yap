@@ -19,6 +19,19 @@ class HttpService
         });
     }
 
+    /**
+     * An uncached GET that returns the whole response, for callers that need
+     * the status code and headers and do their own caching (BmltGeoProvider).
+     * Throws Illuminate\Http\Client\ConnectionException when the host
+     * cannot be reached in time.
+     */
+    public function getResponse(string $url, array $query = [], array $extraHeaders = [], int $timeoutSeconds = 30) : Response
+    {
+        return Http::withHeaders(array_merge([
+            "User-Agent" => self::USER_AGENT
+        ], $extraHeaders))->timeout($timeoutSeconds)->get($url, $query);
+    }
+
     public function post($url, $data, $extraHeaders = []) : Response
     {
         return Http::withHeaders(array_merge([
