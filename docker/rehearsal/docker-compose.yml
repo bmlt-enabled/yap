@@ -1,0 +1,80 @@
+# The yap:rehearse staging environment (#1685). Started by rehearse.sh, locally
+# or in .github/workflows/rehearsal.yml; see
+# src/docs/docs/miscellaneous/rehearsal.md.
+#
+#   yap      the release zip on PHP 8.3 + Apache, plus the rehearsal robot
+#   db       MariaDB 10.6, the oldest LTS still common on shared hosting
+#   mailpit  SMTP sink for the voicemail email, with an API on :8025
+#   ngrok    the public https URL Twilio calls
+#
+# Every secret comes from the environment; nothing here is real.
+name: yap-rehearsal
+
+services:
+  db:
+    image: mariadb:10.6
+    environment:
+      MARIADB_ROOT_PASSWORD: rehearsal-root
+      MARIADB_DATABASE: yap
+      MARIADB_USER: yap
+      MARIADB_PASSWORD: rehearsal
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:latest
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${REHEARSAL_MAILPIT_PORT:-8025}:8025"
+
+  yap:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ${REHEARSAL_ZIP:?set REHEARSAL_ZIP to the release zip}:/release/yap.zip:ro
+      - ${REHEARSAL_UPGRADE_DIR:-./empty}:/upgrade:ro
+    environment:
+      TRUSTED_PROXIES: "*"
+      YAP_REHEARSAL_ROBOT_TOKEN: ${REHEARSAL_ROBOT_TOKEN:?set REHEARSAL_ROBOT_TOKEN}
+      YAP_REHEARSAL_ROBOT_DIR: /var/tmp/yap-rehearsal-robot
+      REHEARSAL_UPGRADE: ${REHEARSAL_UPGRADE:-0}
+      REHEARSAL_ADMIN_USERNAME: ${REHEARSAL_ADMIN_USERNAME:?set REHEARSAL_ADMIN_USERNAME}
+      REHEARSAL_ADMIN_PASSWORD: ${REHEARSAL_ADMIN_PASSWORD:?set REHEARSAL_ADMIN_PASSWORD}
+      TITLE: yap release rehearsal
+      BMLT_ROOT_SERVER: ${REHEARSAL_BMLT_ROOT_SERVER:-https://latest.aws.bmlt.app/main_server}
+      GOOGLE_MAPS_API_KEY: ${REHEARSAL_GOOGLE_MAPS_API_KEY:-}
+      TWILIO_ACCOUNT_SID: ${REHEARSAL_TWILIO_ACCOUNT_SID:?set REHEARSAL_TWILIO_ACCOUNT_SID}
+      TWILIO_AUTH_TOKEN: ${REHEARSAL_TWILIO_AUTH_TOKEN:?set REHEARSAL_TWILIO_AUTH_TOKEN}
+      MYSQL_HOSTNAME: db
+      MYSQL_PORT: "3306"
+      MYSQL_USERNAME: yap
+      MYSQL_PASSWORD: rehearsal
+      MYSQL_DATABASE: yap
+      SMTP_HOST: mailpit
+      SMTP_ALT_PORT: "1025"
+      SMTP_USERNAME: rehearsal
+      SMTP_PASSWORD: rehearsal
+      SMTP_SECURE: ""
+      SMTP_FROM_ADDRESS: helpline@rehearsal.invalid
+      SMTP_FROM_NAME: yap release rehearsal
+    ports:
+      - "127.0.0.1:${REHEARSAL_YAP_PORT:-8080}:80"
+
+  ngrok:
+    image: ngrok/ngrok:alpine
+    depends_on:
+      - yap
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?set NGROK_AUTHTOKEN}
+      NGROK_DOMAIN: ${NGROK_DOMAIN:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'if [ -n "$$NGROK_DOMAIN" ]; then exec ngrok http yap:80 --url "$$NGROK_DOMAIN" --log stdout; else exec ngrok http yap:80 --log stdout; fi'
+    ports:
+      - "127.0.0.1:${REHEARSAL_NGROK_API_PORT:-4040}:4040"

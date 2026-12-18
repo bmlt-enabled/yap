@@ -1,0 +1,195 @@
+---
+title: Release Rehearsal (real Twilio)
+sidebar_position: 11
+---
+
+# Release rehearsal on real Twilio
+
+The [simulator](simulator.md) plays Twilio's side against a fake transport. The rehearsal does the opposite: it installs a **release zip** the way shared hosting runs it, points real Twilio numbers at it, and places real calls and texts with robot phones. It replaces the hand-run call script in a beta's rehearsal checklist (section 2 of [#1685](https://github.com/bmlt-enabled/yap/issues/1685)) with one command, locally or from a manual GitHub workflow.
+
+It is opt-in, and a development tool. Nothing about it ships enabled on a live helpline: `php artisan yap:rehearse` refuses to run until every number it may touch is configured, and it adds no routes to yap.
+
+## How it works
+
+`docker/rehearsal/rehearse.sh` does everything in one go:
+
+1. **Fetches the release zip.** Pass a tag (`5.0.0-beta7`, downloaded from the GitHub release), a URL, or a local zip.
+2. **Starts staging** (`docker/rehearsal/docker-compose.yml`):
+   - yap unpacked from the zip on PHP 8.3 + Apache with yap's `.htaccess` (`TRUSTED_PROXIES=*`, because it sits behind ngrok)
+   - MariaDB 10.6
+   - [Mailpit](https://mailpit.axllent.org/), to catch the voicemail email
+   - ngrok, for the public https URL Twilio calls
+3. **Runs `php artisan yap:rehearse` from the checkout.** It:
+   - seeds the helpline through the admin API, the way an admin would
+   - records the four numbers' Twilio configuration, then points them at staging
+   - places calls and sends texts
+   - checks what each party heard and received
+   - restores the numbers
+4. **Runs the Playwright admin spec** (`src/e2e/rehearsal/`) against staging.
+5. **Writes the report**, then tears everything down.
+
+### Robot phones
+
+The caller and both volunteers are real Twilio numbers answered by a small robot (`docker/rehearsal/robot/`), served by the staging container at `/__rehearsal/`. It is part of the harness image, not yap:
+
+- **Every leg is transcribed.** The robot answers each leg with [Real-Time Transcription](https://www.twilio.com/docs/voice/twiml/transcription) on the audio it hears, and logs the transcript, along with every call and text, to a file the harness reads.
+- **The harness reacts to cues.** It waits for a prompt such as "press 1 to accept", then updates the live call with TwiML that presses digits or speaks.
+- **No-answer and ringing are simulated.** A volunteer that should not answer rejects with `<Reject reason="busy"/>`. "Rings, then answers" waits before replying.
+- **Every request needs a token.** It is a random token generated each run. Without it the robot answers 403.
+
+Checks compare transcripts with fuzzy keywords, so speech recognition noise doesn't fail a row. Every check also has hard evidence where one exists: Twilio's call and message logs, yap's call records and voicemail list, the email in Mailpit, and System Health.
+
+## What each row checks
+
+The report has one row per checklist line, numbered as in the ticket. Row 0 is the install.
+
+| Row | Scenario(s) | Passes when |
+|---|---|---|
+| 0 install | `install` | The zip boots and builds (or upgrades) its schema on the first request, with no help from the harness. |
+| meeting search | `meeting-search`, `voice-location-search` | Menu → search by zip; by city spoken aloud; by province. The caller hears results ("starts at"), at most 5, and gets the result texts. |
+| SMS meeting search | `sms-meeting-search` | Texting a zip code, and a city name, gets meeting results (with start times) back. Texting `talk <zip>` gets "your request has been received", and the SMS volunteer, and only that one, is texted the texter's number. |
+| language selector | `language-selector` | Picking the second language plays Spanish prompts end to end. |
+| helpline answer | `helpline-volunteer` | Volunteer 1 is called from the helpline, hears "press 1", accepts, and caller and volunteer hear each other (two code words, each way). |
+| rollover | `helpline-rollover`, `call-blasting` | Volunteer 1 rejects, then volunteer 2 is dialed: in linear order, in random order, and with call blasting (both ring at once). |
+| gender routing | `gender-routing` | "Press 2 for a woman" rings only the female volunteer, and "press 1" only the male one. |
+| voicemail | `voicemail-notifications` | Nobody answers. The caller leaves a message. An email arrives with a playable recording, and a text arrives whose link plays through `/media` (and a tampered link is refused). |
+| caller hang-up | `caller-hangup-before-accept` | The caller hangs up while the volunteer is on "press 1", and the volunteer hears the hang-up message ([#1644](https://github.com/bmlt-enabled/yap/issues/1644)). |
+| dialback | `dialback` | The volunteer is texted a dialback PIN when yap rings them. Dialing the helpline and entering 9 + PIN rings the original caller from the helpline. A wrong PIN is refused. |
+| readings | `readings` | The Just for Today and the Spiritual Principle a Day play by phone. There is no SMS path for readings to test. |
+| custom extension | `custom-extensions` | The custom extension's greeting plays, and the dialed extension is reached. |
+| blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
+| admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
+| admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`); a temporary service-body admin sees only their service body. |
+
+Retries and failures:
+
+- **One retry.** A row that fails once is retried. If it then passes, it reports **FLAKY**, not PASS.
+- **Every row stands alone.** It leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`.
+- **A failing install still runs the rest.** If the fresh install fails (see [Known findings](#known-findings)), the harness gets the schema up the way `artisan` would, says so in the report, and runs the other rows. Row 0 still fails.
+
+## One-time setup
+
+### Twilio
+
+The rehearsal needs four numbers on one account: a helpline, a caller, and two volunteers (one male, one female). Each needs voice and SMS. US numbers on an A2P 10DLC campaign work. Then:
+
+- **Accept the AI/ML addendum.** Real-time transcription needs it (Console → Voice → Settings → *Predictive and Generative AI/ML Features Addendum*).
+- **Let the numbers handle their own texts.** If the numbers are in a Messaging Service, set its incoming messages to *Defer to sender's webhook*. Otherwise the service's webhook gets the texts and the SMS rows can't run. The harness checks this and skips those rows, saying why.
+- **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
+
+The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. It writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted. If a run dies too hard to clean up, restore by hand:
+
+```bash
+cd src
+php artisan yap:rehearse --restore-numbers=/path/to/number-snapshot.json
+```
+
+`rehearse.sh` keeps the snapshot (`number-snapshot.json`) in its work folder until it has been restored. Locally that folder is under `docker/rehearsal/.work/`; in CI it is the runner's temp folder. When the restore fails, `rehearse.sh` prints the path.
+
+### ngrok
+
+You need an [ngrok](https://ngrok.com) account (`NGROK_AUTHTOKEN`). A static domain (`NGROK_DOMAIN`) is optional, and keeps the URL the same between runs.
+
+### Google Maps
+
+`REHEARSAL_GOOGLE_MAPS_API_KEY` is used for geocoding and time zones. System Health needs it to be green.
+
+## Running it locally
+
+You need Docker, PHP 8.3+ with Composer dependencies installed in `src/`, and (for the admin spec) `npm ci` and `npx playwright install chromium` in `src/`.
+
+1. Copy `docker/rehearsal/rehearsal.env.example` to `~/.yap-rehearsal.env`, **outside the repository**, and fill it in. Another path works too, through `REHEARSAL_ENV_FILE`.
+2. Run:
+
+   ```bash
+   docker/rehearsal/rehearse.sh --release 5.0.0-beta7
+   ```
+
+Options:
+
+| Option | Effect |
+|---|---|
+| `--release <tag\|url\|zip>` | The build to rehearse. |
+| `--report-dir <dir>` | Where results go (default `./rehearsal-<timestamp>`). |
+| `--no-admin-ui` | Skip the Playwright admin spec. |
+| `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`. |
+| `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
+
+`php artisan yap:rehearse --list` lists the scenarios and the row each belongs to.
+
+## Running it in GitHub Actions
+
+`.github/workflows/rehearsal.yml` is **manual only** (`workflow_dispatch`), never on pull requests, and runs one rehearsal at a time. Its inputs:
+
+- `release`: a tag or URL
+- `scenarios`: optional, space-separated
+- `admin_ui`: whether to run the Playwright spec
+
+It runs in the `rehearsal` environment. Give that environment these secrets (the same names as the env file):
+
+`REHEARSAL_TWILIO_ACCOUNT_SID`, `REHEARSAL_TWILIO_AUTH_TOKEN`, `REHEARSAL_HELPLINE_NUMBER`, `REHEARSAL_CALLER_NUMBER`, `REHEARSAL_VOLUNTEER_MALE_NUMBER`, `REHEARSAL_VOLUNTEER_FEMALE_NUMBER`, `REHEARSAL_PROTECTED_NUMBERS`, `REHEARSAL_GOOGLE_MAPS_API_KEY`, `REHEARSAL_BMLT_USERNAME`, `REHEARSAL_BMLT_PASSWORD`, `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`.
+
+Restrict the environment to protected branches or to required reviewers. The workflow can place calls on the account.
+
+## The report
+
+Each run writes:
+
+- `rehearsal-report.md`: the table of rows (PASS / FAIL / FLAKY / SKIP) with each row's checks, and the evidence folded under it. It is also added to the job summary.
+- `rehearsal-junit.xml`, and `admin-ui-junit.xml` for the admin spec.
+- `staging-apache.log` and `staging-laravel.log`, from the staging container.
+- `database-upgrade.json`, in upgrade mode only.
+
+Everything is redacted before it is written:
+
+- Phone numbers become their role (`[helpline]`, `[volunteerFemale]` …).
+- The account SID becomes `AC[account]`.
+- Tokens become `[secret]`.
+
+Playwright takes no screenshots or traces unless `REHEARSAL_SCREENSHOTS` is set, because the admin pages show phone numbers. The CI artifact can be kept as it is.
+
+## Cost
+
+A full run places roughly 25–30 calls. Most legs last under two minutes. Each call is billed:
+
+- on both its legs (an outbound call to a Twilio number is also an inbound call on that number)
+- with transcription minutes on the robot legs
+- with about a dozen texts
+
+At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
+
+## Upgrade mode (section 3), local only
+
+Section 3 of the checklist upgrades a copy of a real 4.5.3 install. The rehearsal can start staging from that copy instead of a fresh install:
+
+```bash
+docker/rehearsal/rehearse.sh --release 5.0.0-beta7 \
+  --upgrade /secure/path/yap-4.5.3-code.tar.gz /secure/path/yap-4.5.3.sql.gz
+```
+
+The staging container:
+
+1. unpacks the old code
+2. restores the dump into its own MariaDB
+3. replaces the code with the release
+4. writes `config.php` from the old one, but with the rehearsal's Twilio account and database, so nothing points at the production account
+5. runs System Health's one-time database upgrade
+
+Then the rows run as usual.
+
+**Real production data never goes into CI, artifacts or the repository.** `rehearse.sh` refuses `--upgrade` when it runs in GitHub Actions. Keep the report directory local, and delete the containers (the default, without `--keep`) when you are done.
+
+## Known findings
+
+- **5.0.0-beta7: a fresh zip install answers HTTP 500 on every request.** The error is `Table 'yap.migrations_v2' doesn't exist`. Before running any migration, the `DatabaseMigrations` middleware checks for pending destructive migrations, and that check reads the migrations table before anything has created it. Without `artisan` (which a zip install doesn't have), nothing creates it.
+
+  The rehearsal fails row 0 with the error from the log. It then creates the empty table, as `artisan migrate:install` would, and the other rows run against a schema that yap migrated itself.
+
+## Assumptions to verify on the first live run
+
+- **Transcription keeps running after a call update.** The harness assumes a robot leg's transcription continues after `calls.update` swaps its TwiML to press digits or speak. If the transcripts stop at the first action, the robot must restart transcription in each update.
+- **Real-time transcription is available on the account.** It needs the addendum above, and the language codes `en-US` and `es-US`.
+
+## Pilot (section 4)
+
+The pilot (one real helpline on the beta for a while, with its volunteers) is not automated. It is proposed as a follow-up.

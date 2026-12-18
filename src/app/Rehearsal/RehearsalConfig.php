@@ -1,0 +1,206 @@
+<?php
+
+namespace App\Rehearsal;
+
+/**
+ * Everything yap:rehearse needs, read from the environment (REHEARSAL_*), so
+ * no number, SID or token ever has to be written down in the repository.
+ *
+ * The four phone numbers must each be set explicitly and be different. They
+ * are the only Twilio numbers the harness reconfigures; anything listed in
+ * REHEARSAL_PROTECTED_NUMBERS (a live helpline on the same account) is refused
+ * outright.
+ */
+class RehearsalConfig
+{
+    public const NUMBER_ROLES = [
+        'helpline' => 'REHEARSAL_HELPLINE_NUMBER',
+        'caller' => 'REHEARSAL_CALLER_NUMBER',
+        'volunteerMale' => 'REHEARSAL_VOLUNTEER_MALE_NUMBER',
+        'volunteerFemale' => 'REHEARSAL_VOLUNTEER_FEMALE_NUMBER',
+    ];
+
+    /**
+     * @param list<string> $protectedNumbers
+     */
+    public function __construct(
+        public string $baseUrl = '',
+        public string $adminUrl = '',
+        public string $robotUrl = '',
+        public string $robotToken = '',
+        public string $robotPollUrl = '',
+        public string $accountSid = '',
+        public string $authToken = '',
+        public string $helpline = '',
+        public string $caller = '',
+        public string $volunteerMale = '',
+        public string $volunteerFemale = '',
+        public array $protectedNumbers = [],
+        public int $serviceBodyId = 1006,
+        public string $zip = '14456',
+        public string $city = 'Geneva',
+        public string $provinceAbbreviation = 'NY',
+        public string $province = 'New York',
+        public string $smsCity = 'Geneva, NY',
+        public ?string $pinLatitude = null,
+        public ?string $pinLongitude = null,
+        public string $pinTimezone = 'America/New_York',
+        public string $adminUsername = '',
+        public string $adminPassword = '',
+        public string $bmltUsername = '',
+        public string $bmltPassword = '',
+        public string $mailpitUrl = '',
+        public string $voicemailEmail = 'voicemail@rehearsal.invalid',
+        public int $callTimeLimit = 240,
+        public int $cueTimeout = 45,
+    ) {
+    }
+
+    public static function fromEnvironment(): self
+    {
+        $env = fn (string $name, string $default = ''): string => trim((string) (getenv($name) ?: $default));
+        $baseUrl = rtrim($env('REHEARSAL_BASE_URL'), '/');
+
+        return new self(
+            baseUrl: $baseUrl,
+            adminUrl: rtrim($env('REHEARSAL_ADMIN_URL', $baseUrl), '/'),
+            robotUrl: rtrim($env('REHEARSAL_ROBOT_URL', $baseUrl === '' ? '' : $baseUrl . '/__rehearsal/index.php'), '/'),
+            robotToken: $env('REHEARSAL_ROBOT_TOKEN'),
+            robotPollUrl: rtrim($env('REHEARSAL_ROBOT_POLL_URL'), '/'),
+            accountSid: $env('REHEARSAL_TWILIO_ACCOUNT_SID'),
+            authToken: $env('REHEARSAL_TWILIO_AUTH_TOKEN'),
+            helpline: self::normalize($env('REHEARSAL_HELPLINE_NUMBER')),
+            caller: self::normalize($env('REHEARSAL_CALLER_NUMBER')),
+            volunteerMale: self::normalize($env('REHEARSAL_VOLUNTEER_MALE_NUMBER')),
+            volunteerFemale: self::normalize($env('REHEARSAL_VOLUNTEER_FEMALE_NUMBER')),
+            protectedNumbers: array_values(array_filter(array_map(
+                fn (string $n) => self::normalize($n),
+                explode(',', $env('REHEARSAL_PROTECTED_NUMBERS')),
+            ))),
+            serviceBodyId: (int) $env('REHEARSAL_SERVICE_BODY_ID', '1006'),
+            zip: $env('REHEARSAL_ZIP', '14456'),
+            city: $env('REHEARSAL_CITY', 'Geneva'),
+            provinceAbbreviation: $env('REHEARSAL_PROVINCE_ABBREVIATION', 'NY'),
+            province: $env('REHEARSAL_PROVINCE', 'New York'),
+            smsCity: $env('REHEARSAL_SMS_CITY', 'Geneva, NY'),
+            pinLatitude: $env('REHEARSAL_PIN_LATITUDE') ?: null,
+            pinLongitude: $env('REHEARSAL_PIN_LONGITUDE') ?: null,
+            pinTimezone: $env('REHEARSAL_PIN_TIMEZONE', 'America/New_York'),
+            adminUsername: $env('REHEARSAL_ADMIN_USERNAME'),
+            adminPassword: $env('REHEARSAL_ADMIN_PASSWORD'),
+            bmltUsername: $env('REHEARSAL_BMLT_USERNAME'),
+            bmltPassword: $env('REHEARSAL_BMLT_PASSWORD'),
+            mailpitUrl: rtrim($env('REHEARSAL_MAILPIT_URL'), '/'),
+            voicemailEmail: $env('REHEARSAL_VOICEMAIL_EMAIL', 'voicemail@rehearsal.invalid'),
+            callTimeLimit: (int) $env('REHEARSAL_CALL_TIME_LIMIT', '240'),
+            cueTimeout: (int) $env('REHEARSAL_CUE_TIMEOUT', '45'),
+        );
+    }
+
+    /** Digits and a leading +, as Twilio reports numbers. */
+    public static function normalize(string $number): string
+    {
+        $number = trim($number);
+        if ($number === '') {
+            return '';
+        }
+
+        return (str_starts_with($number, '+') ? '+' : '') . preg_replace('/\D/', '', $number);
+    }
+
+    public static function sameNumber(?string $a, ?string $b): bool
+    {
+        return $a !== null && $b !== null && self::normalize($a) !== '' && self::normalize($a) === self::normalize($b);
+    }
+
+    /** @return array<string, string> role => number */
+    public function numbers(): array
+    {
+        $numbers = [];
+        foreach (array_keys(self::NUMBER_ROLES) as $role) {
+            $numbers[$role] = $this->$role;
+        }
+
+        return $numbers;
+    }
+
+    /** The role a number plays in the rehearsal, or null when it is not one of ours. */
+    public function roleOf(string $number): ?string
+    {
+        foreach ($this->numbers() as $role => $ours) {
+            if (self::sameNumber($ours, $number)) {
+                return $role;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Why the rehearsal must not start, one line per problem. Empty when it can.
+     *
+     * @return list<string>
+     */
+    public function problems(): array
+    {
+        $problems = [];
+        foreach (self::NUMBER_ROLES as $role => $env) {
+            $number = $this->$role;
+            if ($number === '') {
+                $problems[] = "{$env} is not set. Every number the rehearsal uses must be configured explicitly.";
+            } elseif (!preg_match('/^\+[1-9]\d{6,14}$/', $number)) {
+                $problems[] = "{$env} must be an E.164 number like +15551234567.";
+            }
+            foreach ($this->protectedNumbers as $protected) {
+                if (self::sameNumber($number, $protected)) {
+                    $problems[] = "{$env} is listed in REHEARSAL_PROTECTED_NUMBERS; the rehearsal never touches a protected number.";
+                }
+            }
+        }
+        $set = array_filter($this->numbers());
+        if (count($set) !== count(array_unique($set))) {
+            $problems[] = 'The helpline, caller and two volunteer numbers must all be different.';
+        }
+
+        foreach ([
+            'REHEARSAL_BASE_URL' => $this->baseUrl,
+            'REHEARSAL_ROBOT_TOKEN' => $this->robotToken,
+            'REHEARSAL_TWILIO_ACCOUNT_SID' => $this->accountSid,
+            'REHEARSAL_TWILIO_AUTH_TOKEN' => $this->authToken,
+            'REHEARSAL_ADMIN_USERNAME' => $this->adminUsername,
+            'REHEARSAL_ADMIN_PASSWORD' => $this->adminPassword,
+        ] as $env => $value) {
+            if ($value === '') {
+                $problems[] = "{$env} is not set.";
+            }
+        }
+        if ($this->baseUrl !== '' && !str_starts_with($this->baseUrl, 'https://')) {
+            $problems[] = 'REHEARSAL_BASE_URL must be the public https:// URL Twilio reaches the staging install on (the ngrok URL).';
+        }
+
+        return $problems;
+    }
+
+    /**
+     * override_* parameters that pin the zip code to coordinates and a time
+     * zone, for a run without a Google Maps key. Empty (real geocoding) unless
+     * REHEARSAL_PIN_LATITUDE/LONGITUDE are set.
+     *
+     * @return array<string, mixed>
+     */
+    public function locationOverrides(?string $location = null): array
+    {
+        if ($this->pinLatitude === null || $this->pinLongitude === null) {
+            return [];
+        }
+
+        return [
+            'override_custom_geocoding' => [[
+                'location' => $location ?? $this->zip,
+                'latitude' => $this->pinLatitude,
+                'longitude' => $this->pinLongitude,
+            ]],
+            'override_timezone_default' => ['timeZoneId' => $this->pinTimezone],
+        ];
+    }
+}

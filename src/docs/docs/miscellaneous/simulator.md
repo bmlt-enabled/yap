@@ -17,6 +17,8 @@ It has two halves:
 
 Because it goes through the web server, it covers what the in-process Pest tests can't: routing and rewrites, the absolute callback URLs yap puts in TwiML, session cookies carried across the webhooks that make up one call, signature validation, and real BMLT root server lookups.
 
+What it can't cover is real Twilio itself: carriers, A2P, media authentication, or what a caller actually hears. For that, the [release rehearsal](rehearsal.md) (`php artisan yap:rehearse`) runs the same scenarios against a release zip with real numbers and robot phones.
+
 ## Running it locally
 
 1. Start a database. `docker compose -f docker/docker-compose.yml up -d` provides MySQL on port 3106, which matches `src/config.test.php`. On an empty database, run `ENVIRONMENT=test php artisan migrate --force` from `src/` once.

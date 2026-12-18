@@ -1,0 +1,47 @@
+<?php
+
+namespace App\Rehearsal\Telephony;
+
+use DateTimeInterface;
+
+/**
+ * The Twilio account, as far as the rehearsal uses it. TwilioTelephony talks
+ * to the real REST API; the test suite swaps in a scripted fake.
+ */
+interface Telephony
+{
+    /** Place a call that runs $twiml when answered. Returns the call SID. */
+    public function placeCall(string $from, string $to, string $twiml, int $timeLimit): string;
+
+    /** Replace what a live call is doing with $twiml. */
+    public function updateCall(string $sid, string $twiml): void;
+
+    public function hangUp(string $sid): void;
+
+    public function call(string $sid): CallInfo;
+
+    /** @return list<CallInfo> calls started at or after $since, newest first */
+    public function calls(?string $from, ?string $to, DateTimeInterface $since): array;
+
+    public function sendSms(string $from, string $to, string $body): string;
+
+    /** @return list<MessageInfo> messages created at or after $since, newest first */
+    public function messages(?string $from, ?string $to, DateTimeInterface $since): array;
+
+    /** The account's incoming number, or null when the account doesn't own it. */
+    public function findNumber(string $phoneNumber): ?NumberConfig;
+
+    /** @param array<string, string> $fields NumberConfig::FIELDS keys */
+    public function updateNumber(string $sid, array $fields): void;
+
+    /**
+     * The messaging service that takes $number's inbound SMS itself (so the
+     * number's own SmsUrl is ignored), or null when the number's SmsUrl is used.
+     */
+    public function inboundSmsHandledBy(string $numberSid): ?string;
+
+    /** In-progress conferences created at or after $since: sid => friendly name. */
+    public function liveConferences(DateTimeInterface $since): array;
+
+    public function endConference(string $sid): void;
+}

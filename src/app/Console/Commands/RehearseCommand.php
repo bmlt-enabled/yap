@@ -1,0 +1,261 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Rehearsal\Mailpit;
+use App\Rehearsal\NumberGuard;
+use App\Rehearsal\Outcome;
+use App\Rehearsal\Redactor;
+use App\Rehearsal\Rehearsal;
+use App\Rehearsal\RehearsalConfig;
+use App\Rehearsal\RehearsalFailed;
+use App\Rehearsal\Report;
+use App\Rehearsal\Robot\HttpRobot;
+use App\Rehearsal\Robot\Robot;
+use App\Rehearsal\ScenarioResult;
+use App\Rehearsal\Scenarios\RehearsalRegistry;
+use App\Rehearsal\Telephony\Telephony;
+use App\Rehearsal\Telephony\TwilioTelephony;
+use App\Rehearsal\YapAdmin;
+use Illuminate\Console\Command;
+use Throwable;
+use Twilio\Rest\Client;
+
+/**
+ * The release rehearsal (#1685) on real Twilio: robot phones call and text a
+ * staging install of a release zip, and every row of the rehearsal checklist
+ * is checked against what real Twilio, the staging admin API, its mail sink
+ * and live transcripts of each call report.
+ *
+ * Opt-in and never part of a helpline: it does nothing unless every
+ * REHEARSAL_* setting is given, and only ever repoints the four numbers it is
+ * given, restoring them at the end. See docs/docs/miscellaneous/rehearsal.md.
+ */
+class RehearseCommand extends Command
+{
+    protected $signature = 'yap:rehearse
+        {scenarios?* : Scenarios or checklist rows to run (default: all of them)}
+        {--list : List the scenarios and checklist rows and exit}
+        {--report-dir= : Where to write rehearsal-report.md and rehearsal-junit.xml (default: REHEARSAL_REPORT_DIR, then a temp dir)}
+        {--snapshot= : Where to keep the numbers\' original configuration (default: a file in the system temp dir)}
+        {--release= : The release being rehearsed, for the report}
+        {--no-retry : Do not retry a failed scenario}
+        {--restore-numbers= : Restore the numbers from a snapshot file left by a crashed run, and exit}';
+
+    protected $description = 'Rehearse a release on real Twilio against a staging install (opt-in; see the rehearsal docs)';
+
+    public function handle(): int
+    {
+        if ($this->option('list')) {
+            return $this->list();
+        }
+
+        $config = RehearsalConfig::fromEnvironment();
+        $redactor = new Redactor($config);
+        $say = fn (string $line) => $this->line($redactor->redact($line));
+
+        try {
+            $names = RehearsalRegistry::resolve((array) $this->argument('scenarios'));
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage() . '. Use --list to see them.');
+
+            return self::INVALID;
+        }
+
+        $telephony = app()->bound(Telephony::class)
+            ? app(Telephony::class)
+            : ($config->accountSid !== '' && $config->authToken !== '' ? new TwilioTelephony(new Client($config->accountSid, $config->authToken)) : null);
+
+        if ($file = $this->option('restore-numbers')) {
+            return $this->restore($telephony, (string) $file, $say);
+        }
+
+        $problems = $config->problems();
+        if ($problems !== [] || $telephony === null) {
+            $this->error('yap:rehearse is not configured, so it changed nothing:');
+            foreach ($problems as $problem) {
+                $this->line("  - {$problem}");
+            }
+
+            return self::INVALID;
+        }
+
+        $robot = app()->bound(Robot::class) ? app(Robot::class) : new HttpRobot($config->robotUrl, $config->robotToken, $config->robotPollUrl ?: null);
+        $guard = new NumberGuard($telephony);
+        $rehearsal = new Rehearsal(
+            $config,
+            $telephony,
+            $robot,
+            $guard,
+            new YapAdmin($config->adminUrl, $config->adminUsername, $config->adminPassword),
+            $config->mailpitUrl !== '' ? new Mailpit($config->mailpitUrl) : null,
+            fn (string $line) => $this->output->isVerbose() ? $say($line) : null,
+        );
+
+        $reportDir = (string) ($this->option('report-dir') ?: (getenv('REHEARSAL_REPORT_DIR') ?: sys_get_temp_dir() . '/yap-rehearsal-' . date('Ymd-His')));
+        $snapshot = (string) ($this->option('snapshot') ?: sys_get_temp_dir() . '/yap-rehearsal-number-snapshot.json');
+        $say("Rehearsing on real Twilio against {$config->baseUrl}");
+
+        $results = [];
+        try {
+            $this->prepare($rehearsal, $snapshot, $say);
+            foreach ($names as $name) {
+                $results[] = $this->runScenario($rehearsal, $name, !$this->option('no-retry'), $say);
+            }
+        } catch (Throwable $e) {
+            $this->error($redactor->redact('Rehearsal stopped: ' . $e->getMessage()));
+            $rehearsal->notes[] = 'The run stopped early: ' . $e->getMessage();
+            $results[] = new ScenarioResult('setup', 'Preflight and setup', ScenarioResult::FAIL, new Outcome(), $e->getMessage());
+        } finally {
+            $rehearsal->cleanUp();
+            try {
+                foreach ($guard->restore() as $restored) {
+                    $say("Restored {$restored}");
+                }
+                @unlink($snapshot);
+            } catch (Throwable $e) {
+                $this->error($redactor->redact($e->getMessage()));
+                $this->error("The original configuration is in {$snapshot}: php artisan yap:rehearse --restore-numbers={$snapshot}");
+                $results[] = new ScenarioResult('restore-numbers', 'Restore the numbers', ScenarioResult::FAIL, new Outcome(), $e->getMessage());
+            }
+        }
+
+        $report = new Report($results, $redactor, 'yap release rehearsal', array_filter([
+            'Release' => $this->option('release') ?: null,
+            'Staging' => parse_url($config->baseUrl, PHP_URL_HOST),
+            'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
+            'Finished' => Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC',
+        ]), $rehearsal->notes);
+        $this->writeReport($report, $reportDir);
+
+        return $report->passed() ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function list(): int
+    {
+        $all = RehearsalRegistry::all();
+        $this->line('Scenarios:');
+        foreach ($all as $name => $scenario) {
+            $this->line(sprintf('  %-30s %s', $name, $scenario->description()));
+        }
+        $this->line('');
+        $this->line('Checklist rows (#1685 section 2), each runs its scenarios:');
+        foreach (RehearsalRegistry::ROWS as $row => [$text, $scenarios]) {
+            $this->line(sprintf('  %-30s %s [%s]', $row, $text, implode(', ', $scenarios)));
+        }
+
+        return self::SUCCESS;
+    }
+
+    private function restore(?Telephony $telephony, string $file, callable $say): int
+    {
+        if ($telephony === null) {
+            $this->error('Set REHEARSAL_TWILIO_ACCOUNT_SID and REHEARSAL_TWILIO_AUTH_TOKEN to restore the numbers.');
+
+            return self::INVALID;
+        }
+        try {
+            foreach ((new NumberGuard($telephony))->restoreFromFile($file) as $restored) {
+                $say("Restored {$restored}");
+            }
+        } catch (RehearsalFailed $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
+    }
+
+    /** Reach every system, record the numbers, and point the robot numbers at the robot. */
+    private function prepare(Rehearsal $rehearsal, string $snapshot, callable $say): void
+    {
+        $rehearsal->robot->reset();
+        $say('✓ robot reachable at ' . parse_url($rehearsal->config->robotUrl, PHP_URL_PATH));
+        $rehearsal->admin->login();
+        $say("✓ logged in to the staging admin API as {$rehearsal->config->adminUsername}");
+
+        $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot);
+        $say('✓ recorded the configuration of the helpline, caller and both volunteer numbers');
+
+        $handledBy = $rehearsal->telephony->inboundSmsHandledBy($rehearsal->numbers->sid('helpline'));
+        if ($handledBy !== null) {
+            $rehearsal->smsProblem = "the helpline number's inbound SMS go to messaging service {$handledBy}, not to the number's own webhook. "
+                . 'Set that service\'s incoming messages to "Defer to sender\'s webhook" to rehearse SMS.';
+            $rehearsal->notes[] = 'SMS rows skipped: ' . $rehearsal->smsProblem;
+        }
+
+        $rehearsal->pointHelpline();
+        $rehearsal->pointRobot('caller', 'listen');
+        $rehearsal->pointRobot('volunteerMale', 'reject');
+        $rehearsal->pointRobot('volunteerFemale', 'reject');
+    }
+
+    private function runScenario(Rehearsal $rehearsal, string $name, bool $retry, callable $say): ScenarioResult
+    {
+        $scenario = RehearsalRegistry::all()[$name];
+        $rehearsal->scenario = $name;
+
+        $skip = $scenario->skipReason($rehearsal);
+        if ($skip !== null) {
+            $say("SKIP {$name}: {$skip}");
+
+            return new ScenarioResult($name, $scenario->description(), ScenarioResult::SKIP, new Outcome(), $skip);
+        }
+
+        $firstError = null;
+        $started = microtime(true);
+        for ($attempt = 1; $attempt <= ($retry ? 2 : 1); $attempt++) {
+            $say(($attempt === 1 ? 'RUN  ' : 'RETRY ') . "{$name}: {$scenario->description()}");
+            $outcome = new Outcome();
+            try {
+                $scenario->run($rehearsal, $outcome);
+                $rehearsal->cleanUp();
+                foreach ($outcome->checks as $check) {
+                    $say("     ✓ {$check}");
+                }
+                $say(($firstError === null ? 'PASS ' : 'PASS (flaky) ') . $name);
+
+                return new ScenarioResult(
+                    $name,
+                    $scenario->description(),
+                    $firstError === null ? ScenarioResult::PASS : ScenarioResult::FLAKY,
+                    $outcome,
+                    null,
+                    $firstError,
+                    microtime(true) - $started,
+                );
+            } catch (Throwable $e) {
+                $rehearsal->cleanUp();
+                $message = $e instanceof RehearsalFailed ? $e->getMessage() : sprintf('%s: %s', $e::class, $e->getMessage());
+                $say('     ✗ ' . str_replace("\n", "\n       ", $message));
+                if ($firstError !== null || !$retry) {
+                    $say("FAIL {$name}");
+
+                    return new ScenarioResult($name, $scenario->description(), ScenarioResult::FAIL, $outcome, $message, $firstError, microtime(true) - $started);
+                }
+                $firstError = $message;
+            }
+        }
+
+        throw new \LogicException('unreachable');
+    }
+
+    private function writeReport(Report $report, string $dir): void
+    {
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            $this->error("Cannot create {$dir}; printing the report instead.");
+            $this->line($report->markdown());
+
+            return;
+        }
+        file_put_contents("{$dir}/rehearsal-report.md", $report->markdown());
+        file_put_contents("{$dir}/rehearsal-junit.xml", $report->junit());
+        $this->info("Report: {$dir}/rehearsal-report.md");
+
+        $summary = getenv('GITHUB_STEP_SUMMARY');
+        if ($summary) {
+            file_put_contents($summary, $report->markdown(), FILE_APPEND);
+        }
+    }
+}

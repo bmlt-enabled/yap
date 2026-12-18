@@ -3,6 +3,7 @@
 namespace App\Console;
 
 use App\Console\Commands\PreflightCommand;
+use App\Console\Commands\RehearseCommand;
 use App\Console\Commands\SimulateCommand;
 use App\Console\Commands\UndeleteVoicemailsCommand;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
@@ -23,6 +24,7 @@ class Kernel extends ConsoleKernel
      */
     protected $commands = [
         PreflightCommand::class,
+        RehearseCommand::class,
         SimulateCommand::class,
         UndeleteVoicemailsCommand::class,
     ];
