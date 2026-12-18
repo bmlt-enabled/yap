@@ -31,6 +31,9 @@ class BmltGeoProvider implements GeoProvider
     /** Sent as `application`, which geo-api requires and records for its usage stats. */
     public const APPLICATION = 'yap';
 
+    /** ISO 3166-1 codes whose ccTLD differs (see regionFromLocationLookupBias()). */
+    private const ISO_TO_CCTLD = ['gb' => 'uk'];
+
     private const CACHE_TTL = 3600;
     private const TIMEOUT_SECONDS = 10;
 
@@ -85,6 +88,11 @@ class BmltGeoProvider implements GeoProvider
      * (`country:France`) and every other component are ignored. A region is a
      * preference, not a filter: Google can still return a match outside it
      * when nothing inside fits.
+     *
+     * `country:` takes an ISO 3166-1 code and `region` a ccTLD. They are the
+     * same two letters for every country but the United Kingdom, whose ISO
+     * code is `gb` and whose ccTLD is `uk`, as Google's region-biasing docs
+     * point out: https://developers.google.com/maps/documentation/geocoding/requests-geocoding
      */
     public static function regionFromLocationLookupBias(string $bias): ?string
     {
@@ -93,7 +101,9 @@ class BmltGeoProvider implements GeoProvider
             if (count($parts) === 2
                 && strtolower(trim($parts[0])) === 'country'
                 && preg_match('/^[A-Za-z]{2}$/', trim($parts[1]))) {
-                return strtolower(trim($parts[1]));
+                $code = strtolower(trim($parts[1]));
+
+                return self::ISO_TO_CCTLD[$code] ?? $code;
             }
         }
 

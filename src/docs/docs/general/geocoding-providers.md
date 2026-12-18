@@ -52,7 +52,7 @@ With Google Maps, [`location_lookup_bias`](location-lookup-bias) is a Google *co
 
 BMLT Geo doesn't take component filters. It takes a `region`, a two-letter country code, that makes matches in that country *preferred*, not required. So with BMLT Geo:
 
-- A `country:` component with a two-letter code (`country:us`, `country:CA`, `country:gb`) is sent as the region. The default, `country:us`, becomes `region=us`.
+- A `country:` component with a two-letter code (`country:us`, `country:CA`) is sent as the region. The default, `country:us`, becomes `region=us`. The United Kingdom is the one country whose codes differ: Google's `country:` filter takes its ISO code, `gb`, and a region takes its internet domain, `uk`. Yap sends `country:gb` as `region=uk`, so either code works.
 - A country given by name (`country:France`) isn't sent. Use the two-letter code instead (`country:fr`).
 - Every other component (`administrative_area:`, `locality:`, `postal_code:`, ...) is ignored.
 - When no region is sent, BMLT Geo guesses one from your Yap install's domain (a `.ca` domain is biased to Canada, for example).
@@ -72,7 +72,14 @@ Whichever provider you choose:
 
 ## Troubleshooting
 
-Errors from either provider are written to the Laravel log (`storage/logs`), with the provider's name. The caller's location isn't logged. System Health shows these messages for BMLT Geo:
+Failed lookups are written to the Laravel log (`storage/logs`) with the provider's name, for example `BMLT Geo geocoding failed: REQUEST_DENIED: ...`. Those lines don't include the caller's location or the API key.
+
+The caller's location can still reach the log in two cases, both older than BMLT Geo support:
+
+- **Google Maps can't be reached at all** (DNS, TLS, a firewall, a timeout). The lookup fails with an exception, and the error Laravel logs includes the request URL. That URL contains the location and your Google key. BMLT Geo connection failures are caught and logged without either.
+- **Web chat** logs the location a visitor typed when a lookup throws an error, which in practice also means Google Maps couldn't be reached.
+
+System Health shows these messages for BMLT Geo:
 
 | System Health says | What to do |
 |---|---|
@@ -80,8 +87,9 @@ Errors from either provider are written to the Laravel log (`storage/logs`), wit
 | BMLT Geo rejected the API key (HTTP 401) | The key is wrong or was revoked. Create a new one in BMLT Geo. |
 | BMLT Geo refused the API key (HTTP 403) | The account isn't approved yet, or its email address isn't verified. |
 | BMLT Geo could not answer the request (HTTP 422) | Usually an unsupported two-letter code in `location_lookup_bias`. The message gives BMLT Geo's reason. |
-| BMLT Geo rate limit reached (HTTP 429), or over its upstream quota (HTTP 503) | A warning, not a failure: lookups work again after the time shown. If it happens often, ask the BMLT Geo admins about your key's limit. |
+| BMLT Geo rate limit reached (HTTP 429), or temporarily unavailable (HTTP 503) | A warning, not a failure: lookups work again after the time shown. A 503 means Google's quota behind BMLT Geo is used up, or the same lookup was already in progress; the message gives BMLT Geo's reason. If a 429 happens often, ask the BMLT Geo admins about your key's limit. |
 | BMLT Geo found no match for the test address | A warning. Check that `location_lookup_bias` names your country. |
+| BMLT Geo returned HTTP 502, 504 or another status | BMLT Geo reached Google but got an error (502) or no answer in time (504), or failed itself. Usually temporary: check System Health again in a few minutes. If it persists, tell the BMLT Geo admins, quoting the message. |
 | Could not reach BMLT Geo | The server can't connect to `https://geo.aws.bmlt.app`. Check its outbound network access or firewall. |
 | Unknown geocoding_provider | `$geocoding_provider` must be `google` or `bmlt_geo`. |
 
