@@ -77,7 +77,7 @@ These need a service body (`--service-body`). They configure its call handling a
 
 ### Location without a Google Maps key
 
-By default the scenarios pin `--location` (zip `14456`) to `--latitude`/`--longitude`/`--timezone` with `override_custom_geocoding` and `override_timezone_default` on the first webhook. No Google Maps key is needed, but the BMLT lookup is still real. Pick coordinates your root server has meetings near. Pass `--real-geocoding` to send the location to Google's geocoding and time zone APIs instead.
+By default the scenarios pin `--location` (zip `14456`) to `--latitude`/`--longitude`/`--timezone` with `override_custom_geocoding` and `override_timezone_default` on the first webhook. No Google Maps key is needed, but the BMLT lookup is still real. Pick coordinates your root server has meetings near. Pass `--real-geocoding` to send the location to the configured [geocoding provider](../general/geocoding-providers) (Google Maps, or BMLT Geo when `geocoding_provider` is `bmlt_geo`) instead.
 
 `meeting-search-options` expects no meetings within 5 miles of the coordinates, and `no-coverage-fallback` uses a fixed location with no helpline coverage on the test root server.
 

@@ -9,6 +9,7 @@ use App\Constants\SearchType;
 use App\Constants\SpecialPhoneNumber;
 use App\Constants\VolunteerGender;
 use App\Constants\VolunteerType;
+use App\Exceptions\TimeZoneLookupException;
 use App\Services\CallService;
 use App\Services\ConfigService;
 use App\Services\GeocodingService;
@@ -1030,7 +1031,10 @@ class CallFlowController extends Controller
             );
             $results_count_num = count($meeting_results->filteredList) < $results_count ? count($meeting_results->filteredList) : $results_count;
         } catch (Exception $e) {
-            if (!isset($meeting_results->meetings)) {
+            if ($e instanceof TimeZoneLookupException) {
+                // TimeZoneService already logged the provider's error.
+                Log::warning("Meeting search failed because the time zone lookup failed, using fallback.");
+            } elseif (!isset($meeting_results->meetings)) {
                 Log::debug(sprintf("No meetings found for search criteria, using fallback.  Criteria: %s", $request->fullUrl()));
             } else {
                 Log::critical($e);
