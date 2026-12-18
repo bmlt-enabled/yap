@@ -23,8 +23,15 @@ async function signIn(page, { username, password }) {
   const passwordField = page.getByLabel(/password/i).or(page.locator('input[type="password"]'));
   await usernameField.first().fill(username);
   await passwordField.first().fill(password);
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL('**/dashboard', { timeout: 30000 });
+  try {
+    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.waitForURL('**/dashboard', { timeout: 30000 });
+  } catch (error) {
+    // A failed sign-in leaves the form filled in, and Playwright's page
+    // snapshot of a failed test (error-context.md) would show the password.
+    await passwordField.first().fill('').catch(() => {});
+    throw error;
+  }
   await expect(page.getByRole('heading', { name: /^Welcome back, / })).toBeVisible();
 }
 

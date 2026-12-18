@@ -38,9 +38,12 @@ class MeetingSearchRehearsal extends BaseRehearsalScenario
         $caller->press('2')->waitHeard(['five digit', 'zip code']); // by zip code
         $results = $caller->mark();
         $caller->press($zip)->waitHeard('searching meeting information');
-        $caller->waitHeard('starts at', 60);
+        // A result, or yap saying it found none (or that the lookup failed,
+        // which sends the caller to the fallback): wait for any of them, so
+        // an empty search says why instead of timing out on "starts at".
+        $caller->waitHeard(['starts at', 'no results found', 'there seems to be a problem'], 60);
         $heard = $caller->heard($results);
-        if (Transcript::contains($heard, 'no results found')) {
+        if (!Transcript::contains($heard, 'starts at')) {
             throw new RehearsalFailed("The search for {$zip} found no meetings. Pick a REHEARSAL_ZIP the BMLT root server has meetings near. Heard: " . Transcript::tail($heard));
         }
         $read = substr_count(Transcript::normalize($heard), 'starts at');

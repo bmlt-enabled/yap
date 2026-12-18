@@ -30,7 +30,9 @@ export default defineConfig({
       name: 'chromium',
       // e2e/rehearsal/ runs against a live staging install, through
       // playwright.rehearsal.config.js, never against this fake-mode server.
-      testIgnore: [/auth\.spec\.js/, /rehearsal\//],
+      // Matched against absolute paths, so anchored on e2e/ rather than any
+      // folder that happens to end in "rehearsal".
+      testIgnore: [/auth\.spec\.js/, /[\\/]e2e[\\/]rehearsal[\\/]/],
       dependencies: ['auth'],
       use: { ...devices['Desktop Chrome'] },
     },

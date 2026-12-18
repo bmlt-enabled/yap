@@ -53,7 +53,7 @@ class RehearsalConfig
         public string $voicemailEmail = 'voicemail@rehearsal.invalid',
         public int $callTimeLimit = 240,
         public int $cueTimeout = 45,
-        /** Other secrets the staging install is given (Google Maps key, ngrok token), only ever masked. */
+        /** Other secrets the staging install is given (Google Maps key, ngrok token, the BMLT login), only ever masked. */
         public array $otherSecrets = [],
     ) {
     }
@@ -99,7 +99,8 @@ class RehearsalConfig
             otherSecrets: array_values(array_filter([
                 $env('REHEARSAL_GOOGLE_MAPS_API_KEY'),
                 $env('NGROK_AUTHTOKEN'),
-                $env('REHEARSAL_BMLT_USERNAME') === '' ? '' : $env('REHEARSAL_BMLT_PASSWORD'),
+                $env('REHEARSAL_BMLT_USERNAME'),
+                $env('REHEARSAL_BMLT_PASSWORD'),
             ])),
         );
     }

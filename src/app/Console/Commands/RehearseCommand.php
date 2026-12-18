@@ -162,6 +162,10 @@ class RehearseCommand extends Command
             foreach ((new NumberGuard($telephony))->restoreFromFile($file) as $restored) {
                 $say("Restored {$restored}");
             }
+            // Restored: the snapshot has done its job, and a leftover one
+            // would stop the next run.
+            unlink($file);
+            $say("Removed {$file}");
         } catch (RehearsalFailed $e) {
             $this->error($e->getMessage());
 
@@ -198,10 +202,13 @@ class RehearseCommand extends Command
         }
         $this->checkSmsSenders($rehearsal, $say);
 
-        $rehearsal->pointHelpline();
+        // Robots first: from here on, while any number is changed, one of
+        // them points at the robot, which a later run recognizes even if
+        // this run's snapshot is lost (NumberGuard::ROBOT_PATH).
         $rehearsal->pointRobot('caller', 'listen');
         $rehearsal->pointRobot('volunteerMale', 'reject');
         $rehearsal->pointRobot('volunteerFemale', 'reject');
+        $rehearsal->pointHelpline();
     }
 
     /**
@@ -267,12 +274,20 @@ class RehearseCommand extends Command
                 foreach ($outcome->checks as $check) {
                     $say("     ✓ {$check}");
                 }
-                $say(($firstError === null ? 'PASS ' : 'PASS (flaky) ') . $name);
+                foreach ($outcome->unchecked as $what) {
+                    $say("     ⚠ not checked: {$what}");
+                }
+                $status = match (true) {
+                    $outcome->unchecked !== [] => ScenarioResult::INCOMPLETE,
+                    $firstError !== null => ScenarioResult::FLAKY,
+                    default => ScenarioResult::PASS,
+                };
+                $say(['incomplete' => 'INCOMPLETE ', 'flaky' => 'PASS (flaky) ', 'pass' => 'PASS '][$status] . $name);
 
                 return new ScenarioResult(
                     $name,
                     $scenario->description(),
-                    $firstError === null ? ScenarioResult::PASS : ScenarioResult::FLAKY,
+                    $status,
                     $outcome,
                     null,
                     $firstError,

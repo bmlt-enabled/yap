@@ -66,19 +66,31 @@ trap 'kill -TERM "$apache" 2>/dev/null' TERM INT
 # The first request runs the pending migrations (DatabaseMigrations
 # middleware). How that went is part of the rehearsal: install.json is served
 # by the robot (action=install) and reported as the "install" row.
+# The row is about the FIRST request yap served: a 500 that a later request
+# gets past is still a failed install. 000 (Apache not listening yet) is not
+# a request and is waited out.
 first_status=""
+last_status=""
 for i in $(seq 1 30); do
-    first_status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)
-    [ "$first_status" = "200" ] && break
+    last_status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)
+    [ -z "$first_status" ] && [ "$last_status" != "000" ] && first_status="$last_status"
+    [ "$last_status" = "200" ] && break
     sleep 1
 done
+first_status="${first_status:-000}"
 install_ok=true
 detail="the first request returned HTTP ${first_status} and the schema was created"
 workaround=""
 if [ "$first_status" != "200" ]; then
     install_ok=false
-    error=$(grep -o 'production\.[A-Z]*: [^{]*' storage/logs/laravel.log 2>/dev/null | tail -n 1 || true)
-    detail="every request returned HTTP ${first_status}: ${error:-see storage/logs/laravel.log}"
+    error=$(grep -o 'production\.[A-Z]*: [^{]*' storage/logs/laravel.log 2>/dev/null | head -n 1 || true)
+    if [ "$last_status" = "200" ]; then
+        detail="the first request returned HTTP ${first_status} (a later one returned 200): ${error:-see storage/logs/laravel.log}"
+    elif [ "$first_status" = "000" ]; then
+        detail="Apache never answered"
+    else
+        detail="every request returned HTTP ${last_status}: ${error:-see storage/logs/laravel.log}"
+    fi
     # A fresh install on an empty database has no migrations table yet, and
     # nothing creates it without artisan. Create it the way `artisan
     # migrate:install` would, so the rest of the rehearsal can still run; the

@@ -128,9 +128,10 @@ YAP_PORT="${REHEARSAL_YAP_PORT:-8080}"
 LOCAL_URL="http://127.0.0.1:${YAP_PORT}"
 NGROK_API="http://127.0.0.1:${REHEARSAL_NGROK_API_PORT:-4040}"
 
-# Keep the rehearsal's numbers and every secret out of anything saved: the
-# report directory is uploaded as an artifact of a public repository. Literal
-# replacement (no regex), longest first.
+# Keep phone numbers and every secret out of anything saved: the report
+# directory is uploaded as an artifact of a public repository. The
+# rehearsal's own numbers and secrets by literal replacement, longest first;
+# then any other phone number.
 redact() {
     perl -e '
         my @pairs;
@@ -141,11 +142,18 @@ redact() {
             push @pairs, [substr($n, 1), "[$label]"] if length($n) == 11 && $n =~ /^1/;
         }
         for my $var (qw(REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN REHEARSAL_ROBOT_TOKEN REHEARSAL_ADMIN_PASSWORD
-                        REHEARSAL_GOOGLE_MAPS_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_PASSWORD)) {
+                        REHEARSAL_GOOGLE_MAPS_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_USERNAME REHEARSAL_BMLT_PASSWORD)) {
             my $s = $ENV{$var} // ""; push @pairs, [$s, "[secret]"] if length($s) >= 6;
         }
         @pairs = sort { length($b->[0]) <=> length($a->[0]) } @pairs;
-        while (my $line = <STDIN>) { $line =~ s/\Q$_->[0]\E/$_->[1]/g for @pairs; print $line; }
+        while (my $line = <STDIN>) {
+            $line =~ s/\Q$_->[0]\E/$_->[1]/g for @pairs;
+            # Any other phone number (as in src/app/Rehearsal/Redactor.php).
+            $line =~ s/(?<![\w+])\+\d{8,15}(?!\w)/[other number]/g;
+            $line =~ s/(?<![\w.+])1?[2-9]\d{2}[2-9]\d{6}(?!\w)/[other number]/g;
+            $line =~ s/(?<![\w+])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\w)/[other number]/g;
+            print $line;
+        }
     '
 }
 
@@ -226,6 +234,14 @@ done
 [[ -n "$PUBLIC_URL" ]] || { echo "rehearse.sh: ngrok never reported a public https URL" >&2; "${COMPOSE[@]}" logs ngrok | tail -20; exit 1; }
 echo "   public URL: $PUBLIC_URL"
 
+# The Google Maps key the install really uses: the rehearsal's, or in upgrade
+# mode the old install's when none is given. Both redactors mask it.
+INSTALL_GOOGLE_KEY="$("${COMPOSE[@]}" exec -T yap php -r 'include "/var/www/html/config.php"; echo $google_maps_api_key ?? "";' 2>/dev/null || true)"
+if [[ -n "$INSTALL_GOOGLE_KEY" ]]; then
+    [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::add-mask::$INSTALL_GOOGLE_KEY"
+    export REHEARSAL_GOOGLE_MAPS_API_KEY="$INSTALL_GOOGLE_KEY"
+fi
+
 export REHEARSAL_BASE_URL="$PUBLIC_URL"
 export REHEARSAL_ADMIN_URL="$LOCAL_URL"
 export REHEARSAL_ROBOT_URL="$PUBLIC_URL/__rehearsal/index.php"
@@ -266,12 +282,17 @@ in_background rehearse || status=$?
 if [[ "$ADMIN_UI" == "1" ]]; then
     if [[ -d "$SRC/node_modules/@playwright/test" ]]; then
         echo "== admin UI (Playwright)"
+        # Playwright's output (an error-context.md page snapshot per failed
+        # test, with whatever was typed into the form, passwords included)
+        # stays in $WORK, which is deleted and never uploaded. Only its JUnit
+        # file reaches the report, redacted.
         admin_ui() {
             cd "$SRC"
-            BASE_URL="$LOCAL_URL" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$REPORT_DIR/admin-ui-junit.xml" \
-                exec npx playwright test -c playwright.rehearsal.config.js --output="$REPORT_DIR/admin-ui"
+            BASE_URL="$LOCAL_URL" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$WORK/admin-ui-junit.xml" \
+                exec npx playwright test -c playwright.rehearsal.config.js --output="$WORK/admin-ui"
         }
         in_background admin_ui || status=1
+        [[ -f "$WORK/admin-ui-junit.xml" ]] && redact < "$WORK/admin-ui-junit.xml" > "$REPORT_DIR/admin-ui-junit.xml"
     else
         echo "== admin UI skipped: run npm ci in src/ (and npx playwright install chromium) to include it"
     fi

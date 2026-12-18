@@ -24,6 +24,14 @@ class NumberGuard
     /** @var array<string, NumberConfig> role => configuration before the rehearsal */
     private array $before = [];
 
+    /**
+     * Every robot webhook carries this path (docker/rehearsal/apache.conf).
+     * The robot numbers are pointed at it before the helpline is changed,
+     * and restored after it, so while any number of a run is changed, at
+     * least one of them points here.
+     */
+    public const ROBOT_PATH = '/__rehearsal/';
+
     /** The snapshot file this guard wrote, if any. */
     private ?string $file = null;
 
@@ -55,6 +63,18 @@ class NumberGuard
             }
             if (!RehearsalConfig::sameNumber($config->phoneNumber, $number)) {
                 throw new RehearsalFailed("Looking up {$number} ({$role}) found {$config->phoneNumber}, a different number; the rehearsal only changes exactly the numbers it is given.");
+            }
+            foreach (NumberConfig::FIELDS as $field) {
+                if (str_contains($config->fields[$field] ?? '', self::ROBOT_PATH)) {
+                    throw new RehearsalFailed(sprintf(
+                        "%s (%s) still points at a rehearsal (%s: %s): an earlier run changed it and its snapshot is gone, so its original configuration is unknown. "
+                        . "Set the number's webhooks back by hand in the Twilio console; the rehearsal will not record a rehearsal's URLs as the original.",
+                        $config->phoneNumber,
+                        $role,
+                        $field,
+                        $config->fields[$field],
+                    ));
+                }
             }
             foreach ($protected as $guarded) {
                 if (RehearsalConfig::sameNumber($config->phoneNumber, $guarded)) {
@@ -155,6 +175,10 @@ class NumberGuard
      */
     private function restoreConfigs(array $configs): array
     {
+        // The helpline first, the robot numbers last: a restore cut short
+        // leaves a robot number pointing at the robot, which snapshot()
+        // recognizes, rather than a helpline nobody can tell was changed.
+        uksort($configs, fn (string $a, string $b) => ($b === 'helpline') <=> ($a === 'helpline'));
         $restored = [];
         $errors = [];
         foreach ($configs as $role => $config) {

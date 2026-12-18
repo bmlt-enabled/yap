@@ -22,6 +22,9 @@ class HelplineRolloverRehearsal extends BaseRehearsalScenario
         'random' => CycleAlgorithm::RANDOM_CYCLE_AND_VOICEMAIL,
     ];
 
+    /** Random-order calls to make before giving up on seeing a rollover: all three miss it one time in eight. */
+    private const RANDOM_TRIES = 3;
+
     public function name(): string
     {
         return 'helpline-rollover';
@@ -40,37 +43,54 @@ class HelplineRolloverRehearsal extends BaseRehearsalScenario
         foreach (self::STRATEGIES as $label => $strategy) {
             $this->seed($rehearsal, ['call_strategy' => $strategy], $this->bothVolunteers($rehearsal));
 
-            $mark = $rehearsal->mark();
-            $caller = $this->callForSomeone($rehearsal, $outcome);
-            $second = $rehearsal->waitForRobotCall('volunteerFemale', $mark, 90);
-            $this->expectCalledFromHelpline($rehearsal, $second);
-            $rehearsal->robotLeg($second)->waitHeard(self::VOLUNTEER_PROMPT);
-
-            $first = $rehearsal->robotCalls('volunteerMale', $mark)[0] ?? null;
-            if ($first === null && $label === 'linear') {
-                throw new RehearsalFailed("linear: volunteer 2 was dialed without volunteer 1 being dialed first.\n" . $rehearsal->robotSummary($mark));
+            // Random order picks volunteer 2 first about half the time, which
+            // answers without any rollover; call again until it doesn't.
+            $tries = $label === 'linear' ? 1 : self::RANDOM_TRIES;
+            $exercised = false;
+            for ($try = 1; $try <= $tries && !$exercised; $try++) {
+                $exercised = $this->rolloverCall($rehearsal, $outcome, $label, $tries > 1 ? "{$label}, call {$try}" : $label);
             }
-            if ($first !== null && $first->at > $second->at) {
-                throw new RehearsalFailed("{$label}: volunteer 1 was dialed after volunteer 2 had answered.\n" . $rehearsal->robotSummary($mark));
+            if (!$exercised) {
+                $outcome->unchecked(sprintf('%s: yap dialed volunteer 2 first on all %d calls, so the rollover in random order was never exercised', $label, $tries));
             }
-
-            if ($first === null) {
-                $outcome->check("{$label}: yap picked volunteer 2 first (random), who answered; the rollover itself was not exercised this time");
-            } else {
-                $outcome->check(sprintf(
-                    '%s: volunteer 1 rejected (%s), then yap dialed volunteer 2 %.0fs later, who heard the prompt',
-                    $label,
-                    $this->statusOf($rehearsal, $first),
-                    self::secondsBetween($first, $second),
-                ));
-                $outcome->evidence("{$label}: volunteer 1 leg", $first->callSid);
-            }
-            $outcome->evidence("{$label}: volunteer 2 leg", $second->callSid);
-
-            $caller->hangUp();
-            $this->track($rehearsal, $outcome, $caller, "helpline leg ({$label})");
-            $rehearsal->cleanUp();
         }
+    }
+
+    /** One call; true when volunteer 1 was dialed, rejected, and yap rolled over to volunteer 2. */
+    private function rolloverCall(Rehearsal $rehearsal, Outcome $outcome, string $label, string $call): bool
+    {
+        $mark = $rehearsal->mark();
+        $caller = $this->callForSomeone($rehearsal, $outcome);
+        $second = $rehearsal->waitForRobotCall('volunteerFemale', $mark, 90);
+        $this->expectCalledFromHelpline($rehearsal, $second);
+        $rehearsal->robotLeg($second)->waitHeard(self::VOLUNTEER_PROMPT);
+
+        $first = $rehearsal->robotCalls('volunteerMale', $mark)[0] ?? null;
+        if ($first === null && $label === 'linear') {
+            throw new RehearsalFailed("linear: volunteer 2 was dialed without volunteer 1 being dialed first.\n" . $rehearsal->robotSummary($mark));
+        }
+        if ($first !== null && $first->at > $second->at) {
+            throw new RehearsalFailed("{$label}: volunteer 1 was dialed after volunteer 2 had answered.\n" . $rehearsal->robotSummary($mark));
+        }
+
+        if ($first === null) {
+            $outcome->note("{$call}: yap picked volunteer 2 first, who answered; no rollover on this call");
+        } else {
+            $outcome->check(sprintf(
+                '%s: volunteer 1 rejected (%s), then yap dialed volunteer 2 %.0fs later, who heard the prompt',
+                $call,
+                $this->statusOf($rehearsal, $first),
+                self::secondsBetween($first, $second),
+            ));
+            $outcome->evidence("{$call}: volunteer 1 leg", $first->callSid);
+        }
+        $outcome->evidence("{$call}: volunteer 2 leg", $second->callSid);
+
+        $caller->hangUp();
+        $this->track($rehearsal, $outcome, $caller, "helpline leg ({$call})");
+        $rehearsal->cleanUp();
+
+        return $first !== null;
     }
 
     /** How Twilio says the robot's leg ended. */

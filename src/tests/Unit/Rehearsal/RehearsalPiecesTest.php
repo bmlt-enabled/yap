@@ -129,6 +129,15 @@ describe('Redactor', function () {
             ->toBe('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=[secret] failed; ngrok [secret]');
     });
 
+    test('masks any other phone number, but not SIDs, conference names or times', function () {
+        $redactor = new Redactor(rehearsalConfig());
+
+        expect($redactor->redact('+15559999999, 9195550123, (919) 555-0123, 1-919-555-0123 and +15550000001'))
+            ->toBe('[other number], [other number], [other number], [other number] and [helpline]')
+            ->and($redactor->redact('CA1234567890abcdef1234567890abcd 1006_1234567_1797634000 at 1797634471.40 PIN: 1234567'))
+            ->toBe('CA1234567890abcdef1234567890abcd 1006_1234567_1797634000 at 1797634471.40 PIN: 1234567');
+    });
+
     test('replaces the numbers with their role and masks secrets', function () {
         $redactor = new Redactor(rehearsalConfig());
         $text = 'Calling +15550000003 from 15550000001 (555) 5550000002 sid AC11111111111111111111111111111111 token auth-token-abcdef url %2B15550000004';
@@ -167,6 +176,23 @@ describe('Report', function () {
 
     test('skipped SMS rows are not a pass', function () use ($report) {
         expect($report(['sms-meeting-search' => ScenarioResult::SKIP, 'dialback' => ScenarioResult::SKIP])->passed())->toBeFalse();
+    });
+
+    test('a scenario that failed twice does not claim it passed on the retry', function () {
+        $failed = new ScenarioResult('dialback', 'Dialback', ScenarioResult::FAIL, new Outcome(), 'second failure', 'first failure');
+        $report = new Report([$failed], new Redactor(rehearsalConfig()));
+
+        expect($report->markdown())->toContain('Failed on both tries. First failure:')->not->toContain('passed on the retry')
+            ->and($report->junit())->toContain('failed on both tries; first failure: first failure')->not->toContain('flaky');
+    });
+
+    test('a scenario with a part it could not check is incomplete, and a JUnit failure', function () {
+        $outcome = (new Outcome())->check('linear: rolled over')->unchecked('random: never rolled over');
+        $report = new Report([new ScenarioResult('helpline-rollover', 'Rollover', ScenarioResult::INCOMPLETE, $outcome)], new Redactor(rehearsalConfig()));
+
+        expect($report->passed())->toBeFalse()
+            ->and($report->markdown())->toContain('- ⚠️ not checked: random: never rolled over')
+            ->and($report->junit())->toContain('<failure message="not checked: random: never rolled over" type="incomplete"/>');
     });
 
     test('re-running one whole row can pass on its own', function () use ($report) {
