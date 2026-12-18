@@ -7,8 +7,12 @@ name: 'rehearsal'
 #
 # Setup (numbers, secrets, cost): src/docs/docs/miscellaneous/rehearsal.md.
 # Secrets live in the "rehearsal" environment; nothing in this repository is
-# real. The four numbers it may touch are restored at the end, even when a
-# step fails or the run is cancelled.
+# real. The four numbers it may touch are restored at the end: by yap:rehearse
+# itself, by rehearse.sh's trap when the job is cancelled or times out (the
+# script is exec'd so it gets the runner's signal), and, if both were cut
+# short, by the "Restore the numbers" step from the snapshot kept in
+# runner.temp. The Rehearse step has its own, shorter timeout so that step
+# always gets to run.
 
 on:
   workflow_dispatch:
@@ -75,15 +79,35 @@ jobs:
           npx playwright install chromium --with-deps
 
       - name: Rehearse
+        timeout-minutes: 75
         env:
           RELEASE: ${{ inputs.release }}
           SCENARIOS: ${{ inputs.scenarios }}
           ADMIN_UI: ${{ inputs.admin_ui }}
+          REHEARSAL_SNAPSHOT: ${{ runner.temp }}/rehearsal-number-snapshot.json
         run: |
           args=(--release "$RELEASE" --report-dir "$REPORT_DIR")
           [[ "$ADMIN_UI" == "true" ]] || args+=(--no-admin-ui)
+          # exec: a cancel or timeout signals the step's shell only, and the
+          # script's trap is what restores the numbers.
           # shellcheck disable=SC2086
-          docker/rehearsal/rehearse.sh "${args[@]}" -- $SCENARIOS
+          exec docker/rehearsal/rehearse.sh "${args[@]}" -- $SCENARIOS
+
+      # Backstop for a run cut off before it could restore the numbers: the
+      # snapshot exists only until a restore succeeds. It is never uploaded.
+      - name: Restore the numbers
+        if: always()
+        env:
+          REHEARSAL_SNAPSHOT: ${{ runner.temp }}/rehearsal-number-snapshot.json
+        run: |
+          if [[ ! -f "$REHEARSAL_SNAPSHOT" ]]; then
+            echo "Nothing to restore: the rehearsal restored the numbers itself."
+            exit 0
+          fi
+          cd src
+          # shellcheck disable=SC2209 # an environment prefix, not an assignment
+          ENVIRONMENT=test php artisan yap:rehearse --restore-numbers="$REHEARSAL_SNAPSHOT"
+          rm -f "$REHEARSAL_SNAPSHOT"
 
       - name: Upload report
         if: always()

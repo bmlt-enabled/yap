@@ -404,3 +404,84 @@ test('--restore-numbers puts numbers back from a crashed run\'s snapshot', funct
     $this->artisan('yap:rehearse', ['--restore-numbers' => $this->snapshot])->assertSuccessful();
     expect($this->world->numbers[R_HELPLINE]->fields['voiceUrl'])->toBe('https://original.example/' . R_HELPLINE . '/voice');
 });
+
+test('cleanup ends only conferences the rehearsal\'s numbers are in, never another helpline\'s', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->conferences = [
+        'CFproduction' => ['name' => '1006_1234567_1797634000', 'numbers' => ['+15559999999', '+15558888888']],
+        'CFrehearsal' => ['name' => '1006_7654321_1797634001', 'numbers' => ['+15557777777', R_HELPLINE]],
+    ];
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.'));
+
+    runRehearsal(['scenarios' => ['blocklist']]);
+
+    expect(array_keys($world->conferences))->toBe(['CFproduction']);
+});
+
+test('a configured number that Twilio resolves to a different, protected number stops the run before any change', function () {
+    fakeStaging();
+    $this->world->partialNumberLookup = true;
+    putenv('REHEARSAL_HELPLINE_NUMBER=+1555999999');
+    putenv('REHEARSAL_PROTECTED_NUMBERS=+15559999999');
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(1);
+
+    expect($this->world->numberUpdates)->toBe([])
+        ->and(rehearsalReport())->toContain('a different number');
+    putenv('REHEARSAL_PROTECTED_NUMBERS');
+});
+
+test('an upgraded copy whose contacts were not cleared is refused before any number changes', function () {
+    fakeStaging();
+    $this->world->install = ['ok' => true, 'mode' => 'upgrade', 'detail' => 'the first request returned HTTP 200', 'workaround' => ''];
+
+    expect(runRehearsal(['scenarios' => ['install']]))->toBe(1);
+
+    expect($this->world->numberUpdates)->toBe([])
+        ->and(rehearsalReport())->toContain('whose contacts and credentials were not cleared');
+});
+
+test('an install that reports no outcome is skipped, and the run is not a pass', function () {
+    fakeStaging();
+    $this->world->install = [];
+
+    expect(runRehearsal(['scenarios' => ['install']]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('| 0 | Install: the release zip boots and creates (or upgrades) its schema on the first request | ⏭️ skipped |');
+});
+
+test('each SMS search is judged on its own replies: late results of one never count for the next', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onSms(function (string $from, string $to, string $body) use ($world) {
+        if ($body === '14456') {
+            $world->text(R_HELPLINE, $from, 'Geneva Group Tuesday 7:00 PM');
+            $world->later(5, fn () => $world->text(R_HELPLINE, $from, 'Lakeside Wednesday 8:00 PM'));
+        }
+        // No reply at all to the city search.
+    });
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('2 meeting result SMS from the SMS search by zip code')
+        ->toContain('Timed out after 105s waiting for meeting results for "Geneva, NY" texted back');
+});
+
+test('a prompt that arrives in the same transcript segment as the one before it is still heard', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings. '
+        . 'Press three to listen to the just for today. Press four to listen to the spiritual principle a day.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+        if (preg_match('/digits="[34]"/', $twiml)) {
+            $world->heard($sid, 'Just for today. Copyright NA World Services. All rights reserved.');
+            $world->setStatus($sid, 'completed', 60);
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['readings'], '--no-retry' => true]))->toBe(0);
+
+    expect(rehearsalReport())->toContain('main menu 3 → Just for Today read through')
+        ->toContain('main menu 4 → Spiritual Principle a Day read through');
+});

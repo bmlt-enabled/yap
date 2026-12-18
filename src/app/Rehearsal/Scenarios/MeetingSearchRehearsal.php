@@ -47,7 +47,7 @@ class MeetingSearchRehearsal extends BaseRehearsalScenario
         $outcome->check("caller keyed in {$zip} and heard meeting results ({$read} \"starts at\")");
         $outcome->heard('caller', $caller, $results);
 
-        $texts = $this->waitForTexts($rehearsal, $rehearsal->config->helpline, $rehearsal->config->caller, $since, "meeting results texted to {$rehearsal->config->caller}");
+        $texts = $this->waitForTexts($rehearsal, $rehearsal->config->helpline, $rehearsal->config->caller, $since, "meeting results texted to {$rehearsal->config->caller}", settle: SmsMeetingSearchRehearsal::SETTLE_SECONDS);
         self::expectResultTexts($texts, $outcome, 'call');
 
         $caller->hangUp();

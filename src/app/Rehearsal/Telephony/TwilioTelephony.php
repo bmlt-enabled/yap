@@ -128,11 +128,17 @@ class TwilioTelephony implements Telephony
 
     public function findNumber(string $phoneNumber): ?NumberConfig
     {
-        $found = $this->client->incomingPhoneNumbers->read(['phoneNumber' => $phoneNumber], 2);
-        if (count($found) !== 1) {
+        // Twilio's PhoneNumber filter also matches partial numbers, so only an
+        // exact match counts: a truncated setting must never resolve to some
+        // other number on the account.
+        $exact = array_values(array_filter(
+            $this->client->incomingPhoneNumbers->read(['phoneNumber' => $phoneNumber], 20),
+            fn ($number) => (string) $number->phoneNumber === $phoneNumber,
+        ));
+        if (count($exact) !== 1) {
             return null;
         }
-        $number = $found[0];
+        $number = $exact[0];
 
         $fields = [];
         foreach (NumberConfig::FIELDS as $field) {
@@ -189,16 +195,27 @@ class TwilioTelephony implements Telephony
         return null;
     }
 
-    public function liveConferences(DateTimeInterface $since): array
+    public function liveConferences(DateTimeInterface $since, array $numbers): array
     {
+        $ours = fn (string $number) => in_array(ltrim($number, '+'), array_map(fn ($n) => ltrim($n, '+'), $numbers), true);
         $conferences = [];
         foreach ($this->client->conferences->read([
             'status' => 'in-progress',
             'dateCreatedAfter' => (new DateTimeImmutable('@' . $since->getTimestamp()))->format('Y-m-d'),
         ], self::PAGE) as $conference) {
             $created = $conference->dateCreated instanceof \DateTime ? $conference->dateCreated->getTimestamp() : PHP_INT_MAX;
-            if ($created >= $since->getTimestamp()) {
-                $conferences[(string) $conference->sid] = (string) $conference->friendlyName;
+            if ($created < $since->getTimestamp()) {
+                continue;
+            }
+            // Only a conference one of the rehearsal's numbers is in: yap's
+            // conference names carry no owner, and a live helpline on the
+            // same account has conferences of its own.
+            foreach ($this->client->conferences((string) $conference->sid)->participants->read([], 50) as $participant) {
+                $call = $this->client->calls((string) $participant->callSid)->fetch();
+                if ($ours((string) $call->from) || $ours((string) $call->to)) {
+                    $conferences[(string) $conference->sid] = (string) $conference->friendlyName;
+                    break;
+                }
             }
         }
 

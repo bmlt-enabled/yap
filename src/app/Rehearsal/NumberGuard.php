@@ -10,7 +10,9 @@ use Throwable;
  * The only way the rehearsal changes Twilio numbers.
  *
  * snapshot() looks up each configured number, refuses unless the account owns
- * exactly that number and it is not on a SIP trunk, and writes every number's
+ * exactly that number (the number Twilio returns must equal the one asked
+ * for, and must not be a protected number) and it is not on a SIP trunk,
+ * refuses to replace a snapshot an earlier run left, and writes every number's
  * webhook configuration to a JSON file before anything changes. point() only
  * accepts a role from that snapshot, so no other number on the account, such
  * as a live production helpline, can be touched. restore() puts every number
@@ -31,14 +33,30 @@ class NumberGuard
 
     /**
      * @param array<string, string> $numbers role => E.164 number
+     * @param list<string> $protected numbers that must never be changed
      */
-    public function snapshot(array $numbers, string $file): void
+    public function snapshot(array $numbers, string $file, array $protected = []): void
     {
+        if (file_exists($file)) {
+            throw new RehearsalFailed(
+                "An earlier run left the numbers' original configuration in {$file}, so they may still point at that run's staging install. "
+                . "Restore it first (php artisan yap:rehearse --restore-numbers={$file}); refusing to replace it with the current, possibly wrong, configuration."
+            );
+        }
+
         $before = [];
         foreach ($numbers as $role => $number) {
             $config = $this->telephony->findNumber($number);
             if ($config === null) {
                 throw new RehearsalFailed("{$number} ({$role}) is not an incoming phone number on this Twilio account.");
+            }
+            if (!RehearsalConfig::sameNumber($config->phoneNumber, $number)) {
+                throw new RehearsalFailed("Looking up {$number} ({$role}) found {$config->phoneNumber}, a different number; the rehearsal only changes exactly the numbers it is given.");
+            }
+            foreach ($protected as $guarded) {
+                if (RehearsalConfig::sameNumber($config->phoneNumber, $guarded)) {
+                    throw new RehearsalFailed("{$config->phoneNumber} ({$role}) is in REHEARSAL_PROTECTED_NUMBERS; the rehearsal will not change it.");
+                }
             }
             if ($config->trunkSid !== null) {
                 throw new RehearsalFailed("{$number} ({$role}) is attached to SIP trunk {$config->trunkSid}; the rehearsal will not repoint it.");

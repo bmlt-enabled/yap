@@ -5,7 +5,8 @@ namespace App\Rehearsal;
 /**
  * Keeps the rehearsal's phone numbers and credentials out of what it prints
  * and writes: each number becomes its role ("[helpline]"), and the account
- * SID, auth token and robot token are masked.
+ * SID and every secret the staging install is given (auth token, robot
+ * token, passwords, Google Maps key, ngrok token) are masked.
  */
 class Redactor
 {
@@ -28,7 +29,7 @@ class Redactor
                 $this->replacements[substr($digits, 1)] = $label;
             }
         }
-        foreach ([$config->authToken, $config->robotToken, $config->adminPassword, $config->bmltPassword] as $secret) {
+        foreach ([$config->authToken, $config->robotToken, $config->adminPassword, $config->bmltPassword, ...$config->otherSecrets] as $secret) {
             if (strlen($secret) >= 6) {
                 $this->replacements[$secret] = '[secret]';
             }

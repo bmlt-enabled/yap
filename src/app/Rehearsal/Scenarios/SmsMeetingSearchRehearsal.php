@@ -23,6 +23,9 @@ class SmsMeetingSearchRehearsal extends BaseRehearsalScenario
 {
     public const KEYWORD = 'talk';
 
+    /** Quiet time after the last result text before a search's results are complete. */
+    public const SETTLE_SECONDS = 15;
+
     public function name(): string
     {
         return 'sms-meeting-search';
@@ -47,7 +50,9 @@ class SmsMeetingSearchRehearsal extends BaseRehearsalScenario
             $since = Rehearsal::now();
             $sid = $rehearsal->telephony->sendSms($config->caller, $config->helpline, $body);
             $outcome->evidence("texted \"{$body}\"", $sid);
-            $texts = $this->waitForTexts($rehearsal, $config->helpline, $config->caller, $since, "meeting results for \"{$body}\" texted back", timeout: 90);
+            // yap answers a search with one text per meeting; take them all
+            // before the next search, so none of them counts toward it.
+            $texts = $this->waitForTexts($rehearsal, $config->helpline, $config->caller, $since, "meeting results for \"{$body}\" texted back", timeout: 90, settle: self::SETTLE_SECONDS);
             MeetingSearchRehearsal::expectResultTexts($texts, $outcome, "SMS search by {$label}");
         }
 
