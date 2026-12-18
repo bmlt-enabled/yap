@@ -485,3 +485,30 @@ test('a prompt that arrives in the same transcript segment as the one before it 
     expect(rehearsalReport())->toContain('main menu 3 → Just for Today read through')
         ->toContain('main menu 4 → Spiritual Principle a Day read through');
 });
+
+test('a snapshot an earlier run left behind is neither replaced nor deleted', function (bool $loginFails) {
+    fakeStaging($loginFails ? [R_ADMIN_URL . '/api/v1/login' => Http::response(['message' => 'Unauthorized'], 401)] : []);
+    file_put_contents($this->snapshot, '{"helpline":"the original configuration"}');
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(1);
+
+    expect(file_get_contents($this->snapshot))->toBe('{"helpline":"the original configuration"}')
+        ->and($this->world->numberUpdates)->toBe([]);
+})->with([
+    'stopped by the leftover snapshot' => false,
+    'stopped earlier, at the admin login' => true,
+]);
+
+test('dialback still runs when a messaging service takes the helpline\'s inbound texts: it never texts the helpline', function () {
+    fakeStaging();
+    $this->world->smsHandledBy = 'Low Volume Mixed (MG1)';
+
+    runRehearsal(['scenarios' => ['dialback', 'sms-meeting-search'], '--no-retry' => true]);
+
+    // Nothing in this fake answers the dialback, so it fails: what matters
+    // is that it ran, while the SMS search (which texts the helpline) didn't.
+    expect(rehearsalReport())
+        ->not->toContain('| Dialback with a PIN from a previous call | ⏭️ skipped |')
+        ->toContain('### `dialback` — ❌ fail')
+        ->toContain('| Meeting search by SMS, with and without a location keyword | ⏭️ skipped |');
+});

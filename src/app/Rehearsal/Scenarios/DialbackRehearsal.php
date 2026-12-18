@@ -28,11 +28,6 @@ class DialbackRehearsal extends BaseRehearsalScenario
         return 'Call: volunteer dials back a missed caller with the PIN from their SMS';
     }
 
-    public function skipReason(Rehearsal $rehearsal): ?string
-    {
-        return $rehearsal->smsProblem;
-    }
-
     public function run(Rehearsal $rehearsal, Outcome $outcome): void
     {
         $config = $rehearsal->config;
