@@ -304,7 +304,10 @@ test('location_lookup_bias becomes a BMLT Geo region only for a two-letter count
 })->with([
     ['country:us', 'us'],
     ['country:CA', 'ca'],
-    [' country : GB ', 'gb'],
+    // ISO 3166-1 says GB; the UK's ccTLD, which region takes, is uk.
+    ['country:GB', 'uk'],
+    [' country : gb ', 'uk'],
+    ['country:uk', 'uk'],
     ['administrative_area:NY|country:au', 'au'],
     ['country:France', null],
     ['administrative_area:NY', null],

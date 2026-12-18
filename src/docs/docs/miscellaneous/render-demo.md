@@ -52,7 +52,8 @@ Either works. Both require TLS, which the image enables by default.
    | `MYSQL_HOSTNAME`, `MYSQL_PORT`, `MYSQL_USERNAME`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` | From step 1 |
    | `MYSQL_SSL_CA_PEM` | Aiven's `ca.pem` contents. Leave empty for TiDB. |
    | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Any values for fake mode; the auth token is what the simulator signs requests with. [Twilio's test credentials](https://www.twilio.com/docs/iam/test-credentials) work. |
-   | `GOOGLE_MAPS_API_KEY` | Optional for the simulator (it pins locations itself); needed for real geocoding. |
+   | `GOOGLE_MAPS_API_KEY` | Optional for the simulator (it pins locations itself); needed for real geocoding with Google Maps. |
+   | `BMLT_GEO_API_KEY` | Optional. To geocode with [BMLT Geo](../general/geocoding-providers) instead of Google Maps, set this and add `YAP_SETTING_GEOCODING_PROVIDER` = `bmlt_geo`; leave `GOOGLE_MAPS_API_KEY` empty. |
 
 3. Apply. The first build takes a few minutes. When the deploy is live, `https://<service>.onrender.com/ping` returns `PONG` and the admin UI is at `/admin`.
 
