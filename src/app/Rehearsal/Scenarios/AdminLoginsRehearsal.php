@@ -45,7 +45,7 @@ class AdminLoginsRehearsal extends BaseRehearsalScenario
         $outcome->check("local login as {$config->adminUsername} (admin)");
 
         if ($config->bmltUsername === '') {
-            $outcome->note('BMLT login not checked: set REHEARSAL_BMLT_USERNAME and REHEARSAL_BMLT_PASSWORD.');
+            $outcome->unchecked('BMLT login (set REHEARSAL_BMLT_USERNAME and REHEARSAL_BMLT_PASSWORD)');
         } else {
             $bmlt = $admin->login($config->bmltUsername, $config->bmltPassword);
             if (($bmlt['user']['auth_source'] ?? null) !== 'bmlt' || ($bmlt['user']['is_admin'] ?? false)) {

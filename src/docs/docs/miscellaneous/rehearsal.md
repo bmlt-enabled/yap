@@ -45,12 +45,12 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 
 | Row | Scenario(s) | Passes when |
 |---|---|---|
-| 0 install | `install` | The zip boots and builds (or upgrades) its schema on the first request, with no help from the harness. |
+| 0 install | `install` | The zip boots and builds (or upgrades) its schema on the first request it serves, with no help from the harness. An error on that first request fails the row, even if a later request succeeds. |
 | meeting search | `meeting-search`, `voice-location-search` | Menu → search by zip; by city spoken aloud; by province. The caller hears results ("starts at"), at most 5, and gets the result texts. |
 | SMS meeting search | `sms-meeting-search` | Texting a zip code, and a city name, gets meeting results (with start times) back. Texting `talk <zip>` gets "your request has been received", and the SMS volunteer, and only that one, is texted the texter's number. |
 | language selector | `language-selector` | Picking the second language plays Spanish prompts end to end. |
 | helpline answer | `helpline-volunteer` | Volunteer 1 is called from the helpline, hears "press 1", accepts, and caller and volunteer hear each other (two code words, each way). |
-| rollover | `helpline-rollover`, `call-blasting` | Volunteer 1 rejects, then volunteer 2 is dialed: in linear order, in random order, and with call blasting (both ring at once). |
+| rollover | `helpline-rollover`, `call-blasting` | Volunteer 1 rejects, then volunteer 2 is dialed: in linear order, in random order, and with call blasting (both ring at once). Random order picks volunteer 2 first about half the time, so it calls up to three times. If volunteer 1 is never dialed first, the rollover in random order is not checked, and the row is incomplete. |
 | gender routing | `gender-routing` | "Press 2 for a woman" rings only the female volunteer, and "press 1" only the male one. |
 | voicemail | `voicemail-notifications` | Nobody answers. The caller leaves a message. An email arrives with a playable recording, and a text arrives whose link plays through `/media` (and a tampered link is refused). |
 | caller hang-up | `caller-hangup-before-accept` | The caller hangs up while the volunteer is on "press 1", and the volunteer hears the hang-up message ([#1644](https://github.com/bmlt-enabled/yap/issues/1644)). |
@@ -59,13 +59,13 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | custom extension | `custom-extensions` | The custom extension's greeting plays, and the dialed extension is reached. |
 | blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
 | admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
-| admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`); a temporary service-body admin sees only their service body. |
+| admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`; without them the row is incomplete); a temporary service-body admin sees only their service body. |
 
 Retries and failures:
 
 - **One retry.** A row that fails once is retried. If it then passes, it reports **FLAKY**, not PASS.
 - **Every row stands alone.** It leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`.
-- **Only a full pass is a pass.** A row passes only when every one of its scenarios ran and passed. A row with a skipped scenario, or one only partly run (for example `-- meeting-search` without `voice-location-search`), is **incomplete**. The run exits non-zero unless every row that ran passed in full. The report's verdict line says the same as the exit code.
+- **Only a full pass is a pass.** A row passes only when every one of its scenarios ran and passed. A row with a skipped scenario, a scenario that could not check part of what it covers (it says what, under "not checked"), or one only partly run (for example `-- meeting-search` without `voice-location-search`) is **incomplete**. The run exits non-zero unless every row that ran passed in full. The report's verdict line says the same as the exit code.
 - **Nothing else on the account is touched.** Cleanup hangs up the calls the harness placed, and ends only conferences that one of the four numbers is in. A live helpline's calls and conferences on the same account are left alone.
 - **A failing install still runs the rest.** If the fresh install fails (see [Known findings](#known-findings)), the harness gets the schema up the way `artisan` would, says so in the report, and runs the other rows. Row 0 still fails.
 
@@ -86,7 +86,7 @@ The harness only ever changes the four numbers it is given, and only these field
 - `rehearse.sh` restores them from the snapshot when it is interrupted (Ctrl-C, or a cancelled or timed-out CI job).
 - In CI, a last `if: always()` step restores them if both were cut short.
 
-The snapshot is deleted only once a restore has succeeded. While one is left over, the next run refuses to start, so it can never record the previous run's staging URLs as the originals. To restore by hand:
+The snapshot is deleted only once a restore has succeeded, including a restore by hand. While one is left over, the next run refuses to start. If a snapshot is lost anyway (a CI runner that died, or a local run overlapping a CI run), the numbers are still recognizable. The harness points the robot numbers at `/__rehearsal/` before it changes the helpline, and restores them after it. So while any number is changed, at least one still points at the robot. The next run refuses to take a URL with `/__rehearsal/` in it as a number's original. Set the numbers back by hand in the Twilio console, and it runs again. To restore by hand:
 
 ```bash
 cd src
@@ -151,11 +151,11 @@ Each run writes:
 
 Everything is redacted before it is written:
 
-- Phone numbers become their role (`[helpline]`, `[volunteerFemale]` …).
+- The rehearsal's numbers become their role (`[helpline]`, `[volunteerFemale]` …), and any other phone number becomes `[other number]`. System Health's Twilio checks can name another number on the account, such as a live helpline's.
 - The account SID becomes `AC[account]`.
-- Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the Google Maps key (yap puts it in request URLs, which end up in error messages) and the ngrok token.
+- Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the BMLT login, the Google Maps key (yap puts it in request URLs, which end up in error messages; in upgrade mode, the key the install actually uses) and the ngrok token.
 
-Playwright takes no screenshots or traces unless `REHEARSAL_SCREENSHOTS` is set, because the admin pages show phone numbers. The CI artifact can be kept as it is.
+Playwright's own output never reaches the report. For every failed test it writes `error-context.md`, a snapshot of the page, which can hold what was typed into the sign-in form (passwords included) and the call records' phone numbers. `rehearse.sh` keeps that output in its work folder, which is deleted and never uploaded, and puts only the redacted JUnit file in the report. Screenshots and traces are off unless `REHEARSAL_SCREENSHOTS` is set. The admin spec also empties the password field when a sign-in fails.
 
 ## Cost
 
@@ -182,7 +182,7 @@ The staging container:
 2. restores the dump into its own MariaDB
 3. replaces the code with the release
 4. writes `config.php` from the old one, minus anything that reaches a real person or account:
-   - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's
+   - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
    - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
 5. starts the release, whose first request upgrades the copied database
 6. runs System Health's one-time database upgrade

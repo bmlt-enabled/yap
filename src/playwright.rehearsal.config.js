@@ -30,7 +30,9 @@ export default defineConfig({
   use: {
     baseURL: process.env.BASE_URL,
     // Screenshots and traces of a live install show its call records, phone
-    // numbers included, and CI uploads the output directory. Opt in locally.
+    // numbers included. Opt in locally. rehearse.sh keeps the output
+    // directory (and the error-context.md page snapshots Playwright writes
+    // for failed tests) out of the uploaded report either way.
     trace: process.env.REHEARSAL_SCREENSHOTS ? 'retain-on-failure' : 'off',
     screenshot: process.env.REHEARSAL_SCREENSHOTS ? 'only-on-failure' : 'off',
     // A free ngrok domain shows browsers an interstitial page; this skips it.

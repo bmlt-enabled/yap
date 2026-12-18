@@ -13,6 +13,9 @@ class ScenarioResult
 
     public const SKIP = 'skip';
 
+    /** Ran without failing, but part of what it covers was not checked (Outcome::unchecked()). */
+    public const INCOMPLETE = 'incomplete';
+
     public function __construct(
         public string $scenario,
         public string $description,

@@ -3,6 +3,7 @@
 namespace App\Rehearsal;
 
 use App\Rehearsal\Telephony\CallInfo;
+use Illuminate\Support\Carbon;
 
 /**
  * A live call leg the harness drives: the caller it placed, or a robot
@@ -11,6 +12,9 @@ use App\Rehearsal\Telephony\CallInfo;
  */
 class LiveCall
 {
+    /** How long after a call ends its last transcript is still waited for. */
+    public const TRANSCRIPT_GRACE_SECONDS = 15;
+
     /** Sequence number of the last thing waited for; waits start after it. */
     private int $since;
 
@@ -39,7 +43,8 @@ class LiveCall
 
     /**
      * Wait until this leg hears any of $phrases (after the last thing waited
-     * for, or after $after). Fails early when the call ends first.
+     * for, or after $after). Fails early when the call ends first and nothing
+     * matching arrives within TRANSCRIPT_GRACE_SECONDS of the end.
      *
      * The next wait starts at the transcript segment the phrase started in,
      * not after everything received so far: one segment often holds several
@@ -56,18 +61,25 @@ class LiveCall
         $timeout ??= $this->rehearsal->config->cueTimeout;
         $polls = 0;
         $resume = null;
+        $endedAt = null;
 
         $this->rehearsal->waitFor(
             sprintf('the %s to hear "%s"', $this->party, implode('" or "', $phrases)),
             $timeout,
-            function () use ($phrases, $after, &$polls, &$resume) {
+            function () use ($phrases, $after, &$polls, &$resume, &$endedAt) {
                 $this->rehearsal->refresh();
                 $resume = $this->matchStart($phrases, $after);
                 if ($resume !== null) {
                     return true;
                 }
-                // Every few seconds, make sure the call is still up.
-                if (++$polls % 5 === 0 && ($info = $this->info())->isOver()) {
+                // Every few seconds, make sure the call is still up. Once it
+                // has ended, keep reading for a while: the transcript of the
+                // last words can land after the call is over.
+                if ($endedAt === null && ++$polls % 5 === 0 && $this->info()->isOver()) {
+                    $endedAt = Carbon::now();
+                }
+                if ($endedAt !== null && $endedAt->diffInSeconds(Carbon::now(), true) >= self::TRANSCRIPT_GRACE_SECONDS) {
+                    $info = $this->info();
                     throw new RehearsalFailed(sprintf(
                         "The %s's call %s ended (%s) before they heard \"%s\". They heard: %s",
                         $this->party,

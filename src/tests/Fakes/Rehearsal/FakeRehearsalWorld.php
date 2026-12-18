@@ -127,6 +127,15 @@ class FakeRehearsalWorld implements Telephony, Robot
         }
     }
 
+    /** Everything $sid has heard so far. */
+    public function transcriptOf(string $sid): string
+    {
+        return implode(' ', array_map(
+            fn (RobotEvent $e) => $e->text,
+            array_filter($this->events, fn (RobotEvent $e) => $e->type === 'transcript' && $e->callSid === $sid),
+        ));
+    }
+
     /** $sid hears $text (a transcription callback reaches the robot). */
     public function heard(string $sid, string $text): void
     {

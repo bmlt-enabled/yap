@@ -51,6 +51,25 @@ describe('TwilioTelephony', function () {
             ->and($http->requests[0]['params'])->toMatchArray(['PhoneNumber' => '+15550000001']);
     });
 
+    test('only returns live conferences one of the given numbers is in', function () {
+        $http = new RecordingTwilioHttp([
+            [200, ['conferences' => [
+                ['sid' => 'CFlive', 'friendly_name' => '1006_1_1', 'status' => 'in-progress', 'date_created' => 'Fri, 18 Dec 2026 22:10:00 +0000'],
+                ['sid' => 'CFours', 'friendly_name' => '1006_2_2', 'status' => 'in-progress', 'date_created' => 'Fri, 18 Dec 2026 22:11:00 +0000'],
+            ], 'next_page_uri' => null]],
+            [200, ['participants' => [['call_sid' => 'CAlive1', 'conference_sid' => 'CFlive']], 'next_page_uri' => null]],
+            [200, ['sid' => 'CAlive1', 'from' => '+15559999999', 'to' => '+15558888888', 'status' => 'in-progress']],
+            [200, ['participants' => [['call_sid' => 'CAours1', 'conference_sid' => 'CFours']], 'next_page_uri' => null]],
+            [200, ['sid' => 'CAours1', 'from' => '+15550000002', 'to' => '+15550000001', 'status' => 'in-progress']],
+        ]);
+
+        $live = twilioTelephony($http)->liveConferences(new DateTimeImmutable('2026-12-18 22:00:00 UTC'), ['+15550000001', '+15550000002']);
+
+        expect($live)->toBe(['CFours' => '1006_2_2'])
+            ->and($http->requests[0]['params'])->toMatchArray(['Status' => 'in-progress'])
+            ->and($http->requests[1]['url'])->toEndWith('/Conferences/CFlive/Participants.json');
+    });
+
     test('a number lookup only accepts the exact number, not Twilio\'s partial matches', function () {
         $http = new RecordingTwilioHttp([[200, ['incoming_phone_numbers' => [[
             'sid' => 'PN9', 'phone_number' => '+15550000019', 'voice_url' => 'https://prod.example/index.php', 'trunk_sid' => null,
@@ -166,6 +185,22 @@ describe('NumberGuard', function () {
         $this->guard->snapshot(['helpline' => '+15550000099'], $this->file, ['+15550000099']);
     })->throws(RehearsalFailed::class, 'is in REHEARSAL_PROTECTED_NUMBERS');
 
+    test('refuses to take a number still pointing at a rehearsal robot as its original', function () {
+        $this->world->numbers['+15550000002']->fields['voiceUrl'] = 'https://dead.ngrok.app/__rehearsal/index.php?action=voice';
+        $this->guard->snapshot(['helpline' => '+15550000001', 'caller' => '+15550000002'], $this->file);
+    })->throws(RehearsalFailed::class, '+15550000002 (caller) still points at a rehearsal (voiceUrl: https://dead.ngrok.app/__rehearsal/index.php?action=voice)');
+
+    test('restores the helpline before the robot numbers', function () {
+        $this->guard->snapshot(['caller' => '+15550000002', 'helpline' => '+15550000001'], $this->file);
+        $this->guard->point('caller', ['voiceUrl' => 'https://staging.test/__rehearsal/index.php']);
+        $this->guard->point('helpline', ['voiceUrl' => 'https://staging.test/index.php']);
+        $this->world->numberUpdates = [];
+
+        $this->guard->restore();
+
+        expect(array_column($this->world->numberUpdates, 'sid'))->toBe([$this->world->numbers['+15550000001']->sid, $this->world->numbers['+15550000002']->sid]);
+    });
+
     test('never replaces a snapshot an earlier run left behind', function () {
         mkdir(dirname($this->file), 0700, true);
         file_put_contents($this->file, '{"helpline":"the original configuration"}');
@@ -279,8 +314,9 @@ describe('write-config.php', function () {
             'static $custom_extensions = [1 => "+15550002222"];',
             'static $some_contact = "(555) 000-3333";',
             'static $language = "en-US";',
+            'static $google_maps_api_key = "production-key";',
         ]));
-        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'PATH' => getenv('PATH')];
+        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key', 'PATH' => getenv('PATH')];
 
         $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, $env);
         $log = stream_get_contents($pipes[2]);
@@ -298,6 +334,7 @@ describe('write-config.php', function () {
             'language' => 'en-US',
             'bmlt_root_server' => 'https://rehearsal.example/main_server',
             'twilio_account_sid' => 'ACrehearsal',
+            'google_maps_api_key' => 'rehearsal-key',
         ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'bmlt_username'])
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });

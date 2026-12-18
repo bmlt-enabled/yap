@@ -371,9 +371,12 @@ test('admin-logins: the service-body admin is restricted, and deleted afterwards
         R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['error' => 'Unauthorized'], 403),
     ]);
 
-    expect(runRehearsal(['scenarios' => ['admin-logins'], '--no-retry' => true]))->toBe(0);
+    // Without BMLT credentials the BMLT login is unchecked: the row is
+    // incomplete, not a pass, and so is the run.
+    expect(runRehearsal(['scenarios' => ['admin-logins'], '--no-retry' => true]))->toBe(1);
     expect(rehearsalReport())->toContain('service-body admin sees 1 of 3 service bodies, including 1006')
-        ->toContain('BMLT login not checked');
+        ->toContain('- ⚠️ not checked: BMLT login (set REHEARSAL_BMLT_USERNAME and REHEARSAL_BMLT_PASSWORD)')
+        ->toContain("| Admin: BMLT login, local login, a service-body admin's restricted view | ⚠️ incomplete |");
     Http::assertSent(fn ($request) => $request->method() === 'POST' && $request->url() === R_ADMIN_URL . '/api/v1/users'
         && $request['service_bodies'] === ['1006']);
     Http::assertSent(fn ($request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/api/v1/users/yap-rehearsal-sb-admin'));
@@ -402,7 +405,9 @@ test('--restore-numbers puts numbers back from a crashed run\'s snapshot', funct
     ]]));
 
     $this->artisan('yap:rehearse', ['--restore-numbers' => $this->snapshot])->assertSuccessful();
-    expect($this->world->numbers[R_HELPLINE]->fields['voiceUrl'])->toBe('https://original.example/' . R_HELPLINE . '/voice');
+    expect($this->world->numbers[R_HELPLINE]->fields['voiceUrl'])->toBe('https://original.example/' . R_HELPLINE . '/voice')
+        // Restored, so the snapshot is gone and doesn't block the next run.
+        ->and(file_exists($this->snapshot))->toBeFalse();
 });
 
 test('cleanup ends only conferences the rehearsal\'s numbers are in, never another helpline\'s', function () {
@@ -511,4 +516,93 @@ test('dialback still runs when a messaging service takes the helpline\'s inbound
         ->not->toContain('| Dialback with a PIN from a previous call | ⏭️ skipped |')
         ->toContain('### `dialback` — ❌ fail')
         ->toContain('| Meeting search by SMS, with and without a location keyword | ⏭️ skipped |');
+});
+
+test('System Health naming another number on the account never puts that number in the report', function () {
+    fakeStaging([
+        R_ADMIN_URL . '/api/v1/upgrade' => Http::response(['status' => false, 'message' => 'Twilio compliance', 'warnings' => '', 'checks' => [
+            ['id' => 'twilio_compliance', 'label' => 'Twilio numbers', 'status' => 'warn', 'message' => '+15559999999 (Live helpline) has no voice URL; (919) 555-0123 too'],
+        ]]),
+        R_ADMIN_URL . '/api/v1/databaseSchema' => Http::response(['supported' => true, 'pending' => false, 'tables' => []]),
+        R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['last_7_days' => 0, 'failures' => []]),
+    ]);
+    putenv('REHEARSAL_PROTECTED_NUMBERS=+15559999999');
+
+    runRehearsal(['scenarios' => ['system-health'], '--no-retry' => true]);
+
+    expect(rehearsalReport())->toContain('[other number] (Live helpline) has no voice URL; [other number] too')
+        ->not->toContain('5559999999')
+        ->not->toContain('555-0123');
+    putenv('REHEARSAL_PROTECTED_NUMBERS');
+});
+
+test('a run whose snapshot was lost leaves numbers on the robot, and the next run refuses to take those as the originals', function () {
+    fakeStaging();
+    $this->world->updateNumber('PN' . md5(R_CALLER), ['voiceUrl' => 'https://dead.ngrok.app/__rehearsal/index.php?action=voice&party=caller']);
+
+    expect(runRehearsal(['scenarios' => ['blocklist']]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('still points at a rehearsal')
+        ->and(collect($this->world->numberUpdates)->pluck('sid')->all())->toBe(['PN' . md5(R_CALLER)])
+        ->and(file_exists($this->snapshot))->toBeFalse();
+});
+
+test('words heard just before yap hangs up count, even when their transcript lands after the call ended', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings. '
+        . 'Press three to listen to the just for today. Press four to listen to the spiritual principle a day.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+        if (preg_match('/digits="[34]"/', $twiml)) {
+            $world->heard($sid, 'Just for today. A reading.');
+            $world->setStatus($sid, 'completed', 60);
+            // The last words' transcript arrives after the call is over.
+            $world->later(8, fn () => $world->heard($sid, 'Copyright NA World Services. All rights reserved.'));
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['readings'], '--no-retry' => true]))->toBe(0);
+});
+
+test('random rollover that never dials volunteer 1 first is incomplete, not a pass', function () {
+    fakeStaging();
+    $world = $this->world;
+    $calls = 0;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$calls) {
+        if ($world->calls[$sid]->from === R_CALLER && str_contains($twiml, 'digits="1"')) {
+            if (++$calls === 1) {
+                $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            }
+            $robot = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+            $world->heard($robot, 'You have a call from the helpline, press 1 to accept.');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['helpline-rollover'], '--no-retry' => true]))->toBe(1);
+
+    expect($calls)->toBe(4)
+        ->and(rehearsalReport())->toContain('### `helpline-rollover` — ⚠️ incomplete')
+        ->toContain('- ⚠️ not checked: random: yap dialed volunteer 2 first on all 3 calls')
+        ->toContain('linear: volunteer 1 rejected');
+});
+
+test('a search that finds no meetings says so, instead of timing out', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+        if (str_contains($twiml, 'digits="2"') && !str_contains($world->transcriptOf($sid), 'zip code')) {
+            $world->heard($sid, 'Press one to search by city or county. Press two to search by zip code.');
+        } elseif (str_contains($twiml, 'digits="2"')) {
+            $world->heard($sid, 'Please enter your five digit zip code.');
+        } elseif (str_contains($twiml, 'digits="14456"')) {
+            $world->heard($sid, 'Searching meeting information for 1 4 4 5 6. No results found.');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('The search for 14456 found no meetings. Pick a REHEARSAL_ZIP')
+        ->not->toContain('Timed out');
 });

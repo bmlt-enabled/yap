@@ -17,6 +17,16 @@ class Outcome
     /** @var array<string, string> */
     public array $evidence = [];
 
+    /** @var list<string> parts of the row this run could not check: the scenario is incomplete, not a pass */
+    public array $unchecked = [];
+
+    public function unchecked(string $what): self
+    {
+        $this->unchecked[] = $what;
+
+        return $this;
+    }
+
     public function check(string $line): self
     {
         $this->checks[] = $line;

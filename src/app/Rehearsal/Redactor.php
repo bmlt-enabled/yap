@@ -3,8 +3,9 @@
 namespace App\Rehearsal;
 
 /**
- * Keeps the rehearsal's phone numbers and credentials out of what it prints
- * and writes: each number becomes its role ("[helpline]"), and the account
+ * Keeps phone numbers and credentials out of what the rehearsal prints and
+ * writes: each of its own numbers becomes its role ("[helpline]"), any other
+ * phone number becomes "[other number]", and the account
  * SID and every secret the staging install is given (auth token, robot
  * token, passwords, Google Maps key, ngrok token) are masked.
  */
@@ -41,8 +42,21 @@ class Redactor
         uksort($this->replacements, fn ($a, $b) => strlen($b) <=> strlen($a));
     }
 
+    /**
+     * Any other phone number, such as a live helpline on the same account
+     * that System Health's Twilio checks name: E.164 (+ and 8 to 15 digits),
+     * a bare US number (10 digits starting 2-9, or 11 starting 1), or one
+     * written with separators. Not part of a longer word or number, so SIDs
+     * (CA…), conference names (1006_1234567_1797634000) and Unix times stay.
+     */
+    private const OTHER_NUMBERS = [
+        '/(?<![\w+])\+\d{8,15}(?![\w])/',
+        '/(?<![\w.+])1?[2-9]\d{2}[2-9]\d{6}(?![\w])/',
+        '/(?<![\w+])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\w])/',
+    ];
+
     public function redact(string $text): string
     {
-        return strtr($text, $this->replacements);
+        return (string) preg_replace(self::OTHER_NUMBERS, '[other number]', strtr($text, $this->replacements));
     }
 }

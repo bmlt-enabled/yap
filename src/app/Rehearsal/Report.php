@@ -17,7 +17,7 @@ use DOMDocument;
 class Report
 {
     /** Part of a row passed, but part was skipped or not run: not a pass. */
-    public const INCOMPLETE = 'incomplete';
+    public const INCOMPLETE = ScenarioResult::INCOMPLETE;
 
     /** None of the row's scenarios was run (a run of other rows only). */
     public const NOT_RUN = 'not run';
@@ -62,7 +62,7 @@ class Report
         if (array_unique($statuses) === [ScenarioResult::SKIP]) {
             return ScenarioResult::SKIP;
         }
-        if (in_array(ScenarioResult::SKIP, $statuses, true) || in_array(self::NOT_RUN, $statuses, true)) {
+        if (array_intersect([ScenarioResult::SKIP, ScenarioResult::INCOMPLETE, self::NOT_RUN], $statuses) !== []) {
             return self::INCOMPLETE;
         }
 
@@ -142,13 +142,18 @@ class Report
             }
             if ($result->firstError !== null) {
                 $out[] = '';
-                $out[] = 'Failed on the first try, passed on the retry. First failure:';
+                $out[] = $result->status === ScenarioResult::FAIL
+                    ? 'Failed on both tries. First failure:'
+                    : 'Failed on the first try, passed on the retry. First failure:';
                 $out[] = '```';
                 $out[] = trim($result->firstError);
                 $out[] = '```';
             }
             foreach ($result->outcome->checks as $check) {
                 $out[] = "- ✓ {$check}";
+            }
+            foreach ($result->outcome->unchecked as $what) {
+                $out[] = "- ⚠️ not checked: {$what}";
             }
             foreach ($result->outcome->notes as $note) {
                 $out[] = "- ℹ️ {$note}";
@@ -175,7 +180,7 @@ class Report
         $suite = $doc->createElement('testsuite');
         $suite->setAttribute('name', $this->title);
         $suite->setAttribute('tests', (string) count($this->results));
-        $suite->setAttribute('failures', (string) count(array_filter($this->results, fn ($r) => $r->status === ScenarioResult::FAIL)));
+        $suite->setAttribute('failures', (string) count(array_filter($this->results, fn ($r) => in_array($r->status, [ScenarioResult::FAIL, ScenarioResult::INCOMPLETE], true))));
         $suite->setAttribute('skipped', (string) count(array_filter($this->results, fn ($r) => $r->status === ScenarioResult::SKIP)));
         $suite->setAttribute('time', sprintf('%.1f', array_sum(array_map(fn ($r) => $r->seconds, $this->results))));
         $doc->appendChild($suite);
@@ -194,12 +199,20 @@ class Report
                 $skipped = $doc->createElement('skipped');
                 $skipped->setAttribute('message', $this->redactor->redact((string) $result->error));
                 $case->appendChild($skipped);
+            } elseif ($result->status === ScenarioResult::INCOMPLETE) {
+                // Not a pass: a release gate must not count it as one.
+                $failure = $doc->createElement('failure');
+                $failure->setAttribute('message', $this->redactor->redact('not checked: ' . implode('; ', $result->outcome->unchecked)));
+                $failure->setAttribute('type', 'incomplete');
+                $case->appendChild($failure);
             }
             $out = array_merge(
                 array_map(fn ($c) => "✓ {$c}", $result->outcome->checks),
                 array_map(fn ($n) => "note: {$n}", $result->outcome->notes),
                 array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($result->outcome->evidence), $result->outcome->evidence),
-                $result->firstError !== null ? ["flaky; first failure: {$result->firstError}"] : [],
+                $result->firstError !== null
+                    ? [($result->status === ScenarioResult::FAIL ? 'failed on both tries; first failure: ' : 'flaky; first failure: ') . $result->firstError]
+                    : [],
             );
             if ($out !== []) {
                 $case->appendChild($doc->createElement('system-out'))

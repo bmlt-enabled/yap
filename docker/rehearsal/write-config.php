@@ -55,11 +55,13 @@ $forced = [
     'SMTP_SECURE' => 'smtp_secure',
     'SMTP_FROM_ADDRESS' => 'smtp_from_address',
     'SMTP_FROM_NAME' => 'smtp_from_name',
+    // The rehearsal's key when it has one; the old install's is kept only
+    // when it hasn't (rehearse.sh reads back whichever is used, to mask it).
+    'GOOGLE_MAPS_API_KEY' => 'google_maps_api_key',
 ];
 // Kept from an existing config.php when it has them.
 $defaults = [
     'TITLE' => 'title',
-    'GOOGLE_MAPS_API_KEY' => 'google_maps_api_key',
     'BMLT_USERNAME' => 'bmlt_username',
     'BMLT_PASSWORD' => 'bmlt_password',
 ];
