@@ -52,6 +52,9 @@ class FakeRehearsalWorld implements Telephony, Robot
 
     public ?string $smsHandledBy = null;
 
+    /** @var array<string, array{service: string, campaign: ?string, status: ?string}|null> number => smsCampaign(); unset means verified */
+    public array $campaigns = [];
+
     private int $nextSid = 1;
 
     /** @var array<string, list<Closure>> */
@@ -115,10 +118,10 @@ class FakeRehearsalWorld implements Telephony, Robot
         return $sid;
     }
 
-    /** A text arrives at $to. */
-    public function text(string $from, string $to, string $body): void
+    /** A text arrives at $to (or, with a status, is still on its way or failed). */
+    public function text(string $from, string $to, string $body, string $status = MessageInfo::ARRIVED, ?int $errorCode = null): void
     {
-        $this->messages[] = new MessageInfo($this->sid('SM'), $from, $to, $body, 'delivered', $this->now());
+        $this->messages[] = new MessageInfo($this->sid('SM'), $from, $to, $body, $status, $this->now(), $errorCode);
     }
 
     public function setStatus(string $sid, string $status, int $duration = 0): void
@@ -214,6 +217,17 @@ class FakeRehearsalWorld implements Telephony, Robot
     public function inboundSmsHandledBy(string $numberSid): ?string
     {
         return $this->smsHandledBy;
+    }
+
+    public function smsCampaign(string $numberSid): ?array
+    {
+        foreach ($this->numbers as $number => $config) {
+            if ($config->sid === $numberSid && array_key_exists($number, $this->campaigns)) {
+                return $this->campaigns[$number];
+            }
+        }
+
+        return ['service' => 'Rehearsal (MG00000000000000000000000000000000)', 'campaign' => 'LOW_VOLUME', 'status' => 'VERIFIED'];
     }
 
     public function liveConferences(DateTimeInterface $since): array

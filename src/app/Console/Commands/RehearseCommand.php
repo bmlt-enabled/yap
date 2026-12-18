@@ -184,11 +184,52 @@ class RehearseCommand extends Command
                 . 'Set that service\'s incoming messages to "Defer to sender\'s webhook" to rehearse SMS.';
             $rehearsal->notes[] = 'SMS rows skipped: ' . $rehearsal->smsProblem;
         }
+        $this->checkSmsSenders($rehearsal, $say);
 
         $rehearsal->pointHelpline();
         $rehearsal->pointRobot('caller', 'listen');
         $rehearsal->pointRobot('volunteerMale', 'reject');
         $rehearsal->pointRobot('volunteerFemale', 'reject');
+    }
+
+    /**
+     * Only the helpline (texting callers, volunteers and the primary contact)
+     * and the caller (texting the helpline) send SMS; the volunteers only
+     * receive. US carriers block texts from a number on no verified A2P 10DLC
+     * campaign (error 30034). Say how each sender is set up, and warn, but
+     * don't skip: a text that can't be delivered fails its row with
+     * Twilio's error code.
+     */
+    private function checkSmsSenders(Rehearsal $rehearsal, callable $say): void
+    {
+        $senders = [
+            'helpline' => 'yap texts callers, volunteers and the primary contact from it',
+            'caller' => 'it texts the helpline in the SMS rows',
+        ];
+        foreach ($senders as $role => $why) {
+            try {
+                $setup = $rehearsal->telephony->smsCampaign($rehearsal->numbers->sid($role));
+            } catch (\Throwable $e) {
+                $rehearsal->notes[] = "Could not read how the {$role} number sends SMS: " . $e->getMessage();
+                $say("⚠ could not read how the {$role} number sends SMS");
+                continue;
+            }
+
+            $problem = match (true) {
+                $setup === null => 'is in no messaging service, so it has no A2P 10DLC campaign',
+                $setup['campaign'] === null => "is in messaging service {$setup['service']}, which has no A2P 10DLC campaign",
+                strtoupper((string) $setup['status']) !== 'VERIFIED' => "is in messaging service {$setup['service']}, whose A2P campaign ({$setup['campaign']}) is {$setup['status']}, not VERIFIED",
+                default => null,
+            };
+            if ($problem !== null) {
+                $warning = "The {$role} number sends SMS ({$why}) but {$problem}. Carriers may block its texts (error 30034), failing the SMS rows.";
+                $rehearsal->notes[] = $warning;
+                $say("⚠ {$warning}");
+            } else {
+                $rehearsal->notes[] = "The {$role} number sends SMS through messaging service {$setup['service']}, A2P campaign {$setup['campaign']} ({$setup['status']}).";
+                $say("✓ the {$role} number sends SMS through {$setup['service']}, A2P campaign {$setup['campaign']} ({$setup['status']})");
+            }
+        }
     }
 
     private function runScenario(Rehearsal $rehearsal, string $name, bool $retry, callable $say): ScenarioResult

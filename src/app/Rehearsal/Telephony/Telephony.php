@@ -25,7 +25,12 @@ interface Telephony
 
     public function sendSms(string $from, string $to, string $body): string;
 
-    /** @return list<MessageInfo> messages created at or after $since, newest first */
+    /**
+     * Texts sent at or after $since, newest first, one entry per text (not
+     * one per log record), each ARRIVED, PENDING or FAILED.
+     *
+     * @return list<MessageInfo>
+     */
     public function messages(?string $from, ?string $to, DateTimeInterface $since): array;
 
     /** The account's incoming number, or null when the account doesn't own it. */
@@ -39,6 +44,14 @@ interface Telephony
      * number's own SmsUrl is ignored), or null when the number's SmsUrl is used.
      */
     public function inboundSmsHandledBy(string $numberSid): ?string;
+
+    /**
+     * How $number sends SMS: the messaging service it is in and that
+     * service's A2P 10DLC campaign, or null when it is in no messaging service.
+     *
+     * @return array{service: string, campaign: ?string, status: ?string}|null
+     */
+    public function smsCampaign(string $numberSid): ?array;
 
     /** In-progress conferences created at or after $since: sid => friendly name. */
     public function liveConferences(DateTimeInterface $since): array;

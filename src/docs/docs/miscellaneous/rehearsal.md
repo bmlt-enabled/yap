@@ -71,8 +71,9 @@ Retries and failures:
 
 ### Twilio
 
-The rehearsal needs four numbers on one account: a helpline, a caller, and two volunteers (one male, one female). Each needs voice and SMS. US numbers on an A2P 10DLC campaign work. Then:
+The rehearsal needs four numbers on one account: a helpline, a caller, and two volunteers (one male, one female). Each needs voice and SMS, and each is its own setting (and GitHub secret). Then:
 
+- **Register the two numbers that send texts.** Only two numbers send SMS: the helpline (yap texts callers, volunteers and the primary contact from it) and the caller (it texts the helpline). US carriers block texts from a number that isn't on a verified A2P 10DLC campaign (error 30034), so put both in a Messaging Service with a verified campaign. The volunteers only receive texts, so they need no campaign. Before the first scenario, the harness reports each sender's messaging service and campaign status in the run's notes, with a warning if one isn't verified.
 - **Accept the AI/ML addendum.** Real-time transcription needs it (Console → Voice → Settings → *Predictive and Generative AI/ML Features Addendum*).
 - **Let the numbers handle their own texts.** If the numbers are in a Messaging Service, set its incoming messages to *Defer to sender's webhook*. Otherwise the service's webhook gets the texts and the SMS rows can't run. The harness checks this and skips those rows, saying why.
 - **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
@@ -189,6 +190,7 @@ Then the rows run as usual.
 
 - **Transcription keeps running after a call update.** The harness assumes a robot leg's transcription continues after `calls.update` swaps its TwiML to press digits or speak. If the transcripts stop at the first action, the robot must restart transcription in each update.
 - **Real-time transcription is available on the account.** It needs the addendum above, and the language codes `en-US` and `es-US`.
+- **A text between two of the account's numbers is logged twice.** The harness expects one record as sent and one as received by the other number. It counts a text as arrived when either record says it got there, and fails a row at once, with Twilio's error code, when a text was undelivered. If the received records never appear and delivery receipts don't come back, the SMS rows time out with "sent but never confirmed as arrived".
 
 ## Pilot (section 4)
 
