@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Constants\MeetingResultSort;
+use App\Exceptions\TimeZoneLookupException;
 use App\Structures\MeetingResults;
 use Countable;
 use DateTime;
@@ -163,6 +164,19 @@ class MeetingResultsService extends Service
     private function setTimeZoneForLatitudeAndLongitude($latitude, $longitude)
     {
         $time_zone_results = $this->timeZone->getTimeZoneForCoordinates($latitude, $longitude);
+
+        // Never carry on in the server's time zone (UTC): the day and the
+        // already-started filter would be wrong, and the caller would be told
+        // there are no meetings. Fail the search instead, as before providers
+        // were selectable, so the voice flow sends the caller to the fallback.
+        if (empty($time_zone_results->timeZoneId)) {
+            throw new TimeZoneLookupException(sprintf(
+                "Time zone lookup failed: %s: %s",
+                $time_zone_results->status ?? "no status",
+                $time_zone_results->errorMessage ?? "no timeZoneId"
+            ));
+        }
+
         date_default_timezone_set($time_zone_results->timeZoneId);
     }
 

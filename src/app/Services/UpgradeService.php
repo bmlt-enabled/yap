@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Constants\AlertId;
+use App\Constants\GeocodingProvider;
+use App\Services\Geo\GeoProvider;
 use App\Services\Preflight\PreflightService;
 use App\Services\Upgrade\TwilioComplianceService;
 use App\Services\Upgrade\UpgradeCheck;
@@ -88,20 +90,44 @@ class UpgradeService extends Service
             }
         }
 
-        try {
-            $googleapi_settings = $this->geocoding->ping("91409");
+        $geocodingProvider = $this->settings->geocodingProvider();
+        if (!GeocodingProvider::isKnown($geocodingProvider)) {
+            return $this->getState(false, sprintf("Unknown geocoding_provider \"%s\". Set it to \"%s\" (Google Maps, the default) or \"%s\" (BMLT Geo). See https://yap.bmlt.app/general/geocoding-providers", $geocodingProvider, GeocodingProvider::GOOGLE, GeocodingProvider::BMLT_GEO), $warnings, $checks);
+        }
 
-            if ($googleapi_settings->status == "REQUEST_DENIED") {
-                return $this->getState(false, "Your Google Maps API key came back with the following error. " . $googleapi_settings->error_message. " Please make sure you have the Google Maps Geocoding API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
+        if ($geocodingProvider === GeocodingProvider::BMLT_GEO) {
+            [$geoError, $warnings] = $this->checkBmltGeo($warnings);
+            if ($geoError !== null) {
+                return $this->getState(false, $geoError, $warnings, $checks);
             }
+        } else {
+            $googleUnreachable = "HTTP Error connecting to Google Maps API, check your network settings.";
+            try {
+                $googleapi_settings = $this->geocoding->ping("91409");
 
-            $timezone_settings = $this->timeZone->getTimeZoneForCoordinates("34.2011137", "-118.475058");
+                // A body that isn't JSON (a proxy's error page, an empty 502)
+                // means the request never reached Google.
+                if ($googleapi_settings->status == GeoProvider::STATUS_UNREADABLE) {
+                    return $this->getState(false, $googleUnreachable, $warnings, $checks);
+                }
 
-            if ($timezone_settings->status == "REQUEST_DENIED") {
-                return $this->getState(false, "Your Google Maps API key came back with the following error. " . $timezone_settings->errorMessage. " Please make sure you have the Google Time Zone API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
+                if ($googleapi_settings->status == "REQUEST_DENIED") {
+                    return $this->getState(false, "Your Google Maps API key came back with the following error. " . $googleapi_settings->error_message. " Please make sure you have the Google Maps Geocoding API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
+                }
+
+                $timezone_settings = $this->timeZone->getTimeZoneForCoordinates("34.2011137", "-118.475058");
+
+                if (($timezone_settings->status ?? null) == GeoProvider::STATUS_UNREADABLE) {
+                    return $this->getState(false, $googleUnreachable, $warnings, $checks);
+                }
+
+                // A timezone_default answer has no status: no lookup was made.
+                if (($timezone_settings->status ?? null) == "REQUEST_DENIED") {
+                    return $this->getState(false, "Your Google Maps API key came back with the following error. " . $timezone_settings->errorMessage. " Please make sure you have the Google Time Zone API enabled and that the API key is entered properly and has no referer restrictions. You can check your key at the Google API console here: https://console.cloud.google.com/apis/", $warnings, $checks);
+                }
+            } catch (Exception $e) {
+                return $this->getState(false, $googleUnreachable, $warnings, $checks);
             }
-        } catch (Exception $e) {
-            return $this->getState(false, "HTTP Error connecting to Google Maps API, check your network settings.", $warnings, $checks);
         }
 
         $alerts = $this->reports->getMisconfiguredPhoneNumbersAlerts(AlertId::STATUS_CALLBACK_MISSING);
@@ -111,7 +137,7 @@ class UpgradeService extends Service
                 $misconfiguredPhoneNumbers[] = $alert->payload;
             }
 
-            $warnings = sprintf("%s is/are phone numbers that are missing Twilio Call Status Changes Callback status.php webhook. This will not allow call reporting to work correctly.  For more information review the documentation page https://yap.bmlt.app/general/reports.", implode(",", $misconfiguredPhoneNumbers));
+            $warnings = $this->appendWarning($warnings, sprintf("%s is/are phone numbers that are missing Twilio Call Status Changes Callback status.php webhook. This will not allow call reporting to work correctly.  For more information review the documentation page https://yap.bmlt.app/general/reports.", implode(",", $misconfiguredPhoneNumbers)));
         }
 
         $twilioCredentialsValid = false;
@@ -156,6 +182,52 @@ class UpgradeService extends Service
         }
 
         return $this->getState(true, "Ready To Yap!", $warnings, $checks);
+    }
+
+    /**
+     * Check BMLT Geo with the same geocoding and time zone lookups the Google
+     * check makes. A rejected key, an unapproved account, a bad request or an
+     * unreachable service fails the check; a rate limit, or no match for the
+     * test address, only warns, since lookups will work again on their own.
+     *
+     * @return array{0: ?string, 1: string} the failure message (null if none) and the warnings
+     */
+    private function checkBmltGeo(string $warnings): array
+    {
+        $label = GeocodingProvider::label(GeocodingProvider::BMLT_GEO);
+        $help = " See https://yap.bmlt.app/general/geocoding-providers";
+
+        try {
+            $geocode = $this->geocoding->ping("91409");
+            $geocodeStatus = $geocode->status ?? "UNKNOWN_ERROR";
+
+            if ($geocodeStatus === "OVER_QUERY_LIMIT") {
+                $warnings = $this->appendWarning($warnings, sprintf("%s geocoding check: %s", $label, $geocode->error_message ?? ""));
+            } elseif ($geocodeStatus === "ZERO_RESULTS") {
+                $warnings = $this->appendWarning($warnings, sprintf("%s found no match for the test address 91409. Check location_lookup_bias.", $label) . $help);
+            } elseif ($geocodeStatus !== "OK") {
+                return [sprintf("%s geocoding check failed (geocoding_provider is %s). %s", $label, GeocodingProvider::BMLT_GEO, $geocode->error_message ?? $geocodeStatus) . $help, $warnings];
+            }
+
+            $timeZone = $this->timeZone->getTimeZoneForCoordinates("34.2011137", "-118.475058");
+            // A timezone_default answer has no status: no lookup was made.
+            $timeZoneStatus = $timeZone->status ?? "OK";
+
+            if ($timeZoneStatus === "OVER_QUERY_LIMIT") {
+                $warnings = $this->appendWarning($warnings, sprintf("%s time zone check: %s", $label, $timeZone->errorMessage ?? ""));
+            } elseif ($timeZoneStatus !== "OK") {
+                return [sprintf("%s time zone check failed (geocoding_provider is %s). %s", $label, GeocodingProvider::BMLT_GEO, $timeZone->errorMessage ?? $timeZoneStatus) . $help, $warnings];
+            }
+        } catch (Exception $e) {
+            return [sprintf("HTTP Error connecting to %s, check your network settings.", $label) . $help, $warnings];
+        }
+
+        return [null, $warnings];
+    }
+
+    private function appendWarning(string $warnings, string $warning): string
+    {
+        return $warnings === '' ? $warning : $warnings . ' ' . $warning;
     }
 
     /**

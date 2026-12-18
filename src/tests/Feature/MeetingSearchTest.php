@@ -7,6 +7,7 @@ use App\Services\TimeZoneService;
 use App\Services\TwilioService;
 use App\Structures\MeetingResults;
 use App\Structures\Timezone;
+use Illuminate\Support\Facades\Http;
 use Tests\FakeHttp;
 use Tests\FakeTwilioHttpClient;
 
@@ -875,3 +876,71 @@ test('meeting search with say links', function ($method) {
             '</Response>',
         ], false);
 })->with(['GET', 'POST']);
+
+test('meeting search sends the caller to the fallback when the time zone lookup fails', function () {
+    $settingsService = new SettingsService();
+    app()->instance(SettingsService::class, $settingsService);
+    app()->instance(TwilioService::class, $this->twilioService);
+    $this->twilioService->shouldReceive("client")->withArgs([])->andReturn($this->twilioClient);
+    $this->twilioService->shouldReceive("settings")->andReturn($settingsService);
+
+    // What either provider returns for a rejected key, a rate limit, an
+    // unreachable service and so on: a status and a message, no timeZoneId.
+    // Searching on in UTC would get the day and the already-started filter
+    // wrong, so the search fails and CallFlowController::meetingSearch sends
+    // the caller to the helpline fallback, as it did before providers.
+    $timezoneService = mock(TimeZoneService::class)->makePartial();
+    $timezoneService->shouldReceive('getTimeZoneForCoordinates')
+        ->withArgs([$this->latitude, $this->longitude])
+        ->once()
+        ->andReturn((object) ['status' => 'OVER_QUERY_LIMIT', 'errorMessage' => 'BMLT Geo rate limit reached for this API key (HTTP 429).']);
+    app()->instance(TimeZoneService::class, $timezoneService);
+
+    $messageListMock = mock('\Twilio\Rest\Api\V2010\Account\MessageList');
+    $messageListMock->shouldNotReceive('create');
+    $this->twilioClient->messages = $messageListMock;
+
+    // No Timestamp: a live call, where the already-started filter applies.
+    $this->call('GET', '/meeting-search.php', [
+        'Latitude' => $this->latitude,
+        'Longitude' => $this->longitude,
+        'To' => $this->to,
+        'From' => $this->from,
+    ])
+        ->assertStatus(200)
+        ->assertSeeInOrderExact([
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<Response>',
+            '<Redirect method="GET">fallback.php</Redirect>',
+            '</Response>'
+        ], false);
+});
+
+test('meeting search sends the caller to the fallback when BMLT Geo cannot look up the time zone', function (int $httpStatus, string $body) {
+    // FakeHttp (installed in beforeEach) answers geo.aws.bmlt.app, and the
+    // first matching stub wins, so point BMLT Geo at a host it doesn't know.
+    Http::fake(['geo-failing.test/*' => Http::response($body, $httpStatus, ['Retry-After' => '30'])]);
+    cache()->flush();
+    $settingsService = new SettingsService();
+    $settingsService->set('geocoding_provider', 'bmlt_geo');
+    $settingsService->set('bmlt_geo_api_key', 'geo_TESTTESTTEST');
+    $settingsService->set('bmlt_geo_url', 'https://geo-failing.test');
+    app()->instance(SettingsService::class, $settingsService);
+    app()->instance(TwilioService::class, $this->twilioService);
+    $this->twilioService->shouldReceive("client")->withArgs([])->andReturn($this->twilioClient);
+    $this->twilioService->shouldReceive("settings")->andReturn($settingsService);
+
+    $this->call('GET', '/meeting-search.php', [
+        'Latitude' => $this->latitude,
+        'Longitude' => $this->longitude,
+        'To' => $this->to,
+        'From' => $this->from,
+    ])
+        ->assertStatus(200)
+        ->assertSee('<Redirect method="GET">fallback.php</Redirect>', false);
+
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://geo-failing.test/api/timezone?'));
+})->with([
+    'rate limited' => [429, '{"message":"Too many requests."}'],
+    'unapproved account' => [403, '{"message":"Your account has not been approved yet."}'],
+]);

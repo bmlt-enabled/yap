@@ -32,7 +32,7 @@ class SimulateCommand extends Command
         {--latitude=42.867970 : Latitude the location resolves to}
         {--longitude=-76.985573 : Longitude the location resolves to}
         {--timezone=America/New_York : Time zone the location is in}
-        {--real-geocoding : Use Google Maps geocoding/time zone APIs instead of pinning --latitude/--longitude/--timezone}
+        {--real-geocoding : Use the configured geocoding provider (Google Maps or BMLT Geo) instead of pinning --latitude/--longitude/--timezone}
         {--service-body= : Service body id the helpline scenarios route to (and --seed configures)}
         {--volunteer= : Volunteer number helpline-volunteer seeds and expects to be dialed}
         {--outcome=answer : helpline-volunteer outcome: answer or no-answer}
