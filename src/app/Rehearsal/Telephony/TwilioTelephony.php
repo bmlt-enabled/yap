@@ -72,23 +72,58 @@ class TwilioTelephony implements Telephony
 
     public function messages(?string $from, ?string $to, DateTimeInterface $since): array
     {
-        $messages = [];
+        $sent = [];
+        $received = [];
         foreach ($this->client->messages->read(array_filter(['from' => $from, 'to' => $to]), self::PAGE) as $message) {
             $created = $message->dateCreated instanceof \DateTime ? DateTimeImmutable::createFromMutable($message->dateCreated) : null;
             if ($created !== null && $created->getTimestamp() < $since->getTimestamp()) {
                 continue;
             }
-            $messages[] = new MessageInfo(
+            $info = new MessageInfo(
                 (string) $message->sid,
                 (string) $message->from,
                 (string) $message->to,
                 (string) $message->body,
-                (string) $message->status,
+                self::messageStatus((string) $message->status),
                 $created,
+                $message->errorCode !== null ? (int) $message->errorCode : null,
             );
+            if (str_starts_with((string) $message->direction, 'outbound')) {
+                $sent[] = $info;
+            } else {
+                $received[] = $info;
+            }
         }
 
-        return $messages;
+        // Pair each text sent with the record of the rehearsal number
+        // receiving it (oldest first, each used once): either one arriving
+        // means it got there. A received record with no sent one (the sender
+        // isn't on this account) stands on its own.
+        $sent = array_reverse($sent);
+        $paired = [];
+        foreach (array_reverse($received) as $in) {
+            foreach ($sent as $i => $out) {
+                if (!isset($paired[$i]) && !$out->failed() && $out->from === $in->from && $out->to === $in->to && $out->body === $in->body) {
+                    $out->status = MessageInfo::ARRIVED;
+                    $paired[$i] = true;
+                    continue 2;
+                }
+            }
+            $sent[] = $in;
+        }
+        usort($sent, fn (MessageInfo $a, MessageInfo $b) => ($b->created?->getTimestamp() ?? 0) <=> ($a->created?->getTimestamp() ?? 0));
+
+        return array_values($sent);
+    }
+
+    /** Twilio's message status, as arrived, pending or failed. */
+    private static function messageStatus(string $status): string
+    {
+        return match ($status) {
+            'delivered', 'received', 'read' => MessageInfo::ARRIVED,
+            'undelivered', 'failed', 'canceled' => MessageInfo::FAILED,
+            default => MessageInfo::PENDING,
+        };
     }
 
     public function findNumber(string $phoneNumber): ?NumberConfig
@@ -120,14 +155,34 @@ class TwilioTelephony implements Telephony
 
     public function inboundSmsHandledBy(string $numberSid): ?string
     {
-        foreach ($this->client->messaging->v1->services->read([], self::PAGE) as $service) {
+        foreach ($this->client->messaging->v1->services->read(self::PAGE) as $service) {
             if ($service->useInboundWebhookOnNumber) {
                 continue;
             }
-            foreach ($this->client->messaging->v1->services($service->sid)->phoneNumbers->read([], 400) as $number) {
+            foreach ($this->client->messaging->v1->services($service->sid)->phoneNumbers->read(400) as $number) {
                 if ($number->sid === $numberSid) {
                     return sprintf('%s (%s)', $service->friendlyName, $service->sid);
                 }
+            }
+        }
+
+        return null;
+    }
+
+    public function smsCampaign(string $numberSid): ?array
+    {
+        foreach ($this->client->messaging->v1->services->read(self::PAGE) as $service) {
+            foreach ($this->client->messaging->v1->services($service->sid)->phoneNumbers->read(400) as $number) {
+                if ($number->sid !== $numberSid) {
+                    continue;
+                }
+                $campaign = $this->client->messaging->v1->services($service->sid)->usAppToPerson->read(1)[0] ?? null;
+
+                return [
+                    'service' => sprintf('%s (%s)', $service->friendlyName, $service->sid),
+                    'campaign' => $campaign?->usAppToPersonUsecase,
+                    'status' => $campaign?->campaignStatus,
+                ];
             }
         }
 

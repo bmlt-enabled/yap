@@ -2,6 +2,7 @@
 
 use App\Constants\VolunteerType;
 use App\Rehearsal\Robot\Robot;
+use App\Rehearsal\Telephony\MessageInfo;
 use App\Rehearsal\Telephony\Telephony;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
@@ -193,6 +194,45 @@ test('sms-meeting-search: a phone-only volunteer texted a "talk" request fails t
     expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
 
     expect(rehearsalReport())->toContain('The phone-only volunteer was texted an SMS helpline request');
+});
+
+test('sms-meeting-search: texts carriers refuse fail the row at once, with Twilio\'s reason', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onSms(function (string $from, string $to) use ($world) {
+        $world->text(R_HELPLINE, $from, 'Geneva Group Tuesday 7:00 PM', MessageInfo::FAILED, 30034);
+    });
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('Twilio could not deliver 1 text(s) from the helpline number to the caller number')
+        ->toContain('error 30034: the sending number is not registered on an A2P 10DLC campaign')
+        ->not->toContain('Timed out');
+});
+
+test('a text still on its way is waited for before the results are counted', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onSms(function (string $from) use ($world) {
+        $world->text(R_HELPLINE, $from, 'Geneva Group Tuesday 7:00 PM');
+        $world->text(R_HELPLINE, $from, 'Lakeside Wednesday 8:00 PM', MessageInfo::PENDING);
+    });
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('1 arrived; 1 sent but never confirmed as arrived');
+});
+
+test('warns when a number that sends SMS has no verified A2P campaign', function () {
+    fakeStaging();
+    $this->world->campaigns[R_CALLER] = null;
+    $this->world->campaigns[R_HELPLINE] = ['service' => 'Sole Proprietor (MG1)', 'campaign' => 'SOLE_PROPRIETOR', 'status' => 'PENDING'];
+
+    expect(runRehearsal(['scenarios' => ['install']]))->toBe(0);
+
+    expect(rehearsalReport())
+        ->toContain('The helpline number sends SMS (yap texts callers, volunteers and the primary contact from it) but is in messaging service Sole Proprietor (MG1), whose A2P campaign (SOLE_PROPRIETOR) is PENDING, not VERIFIED.')
+        ->toContain('The caller number sends SMS (it texts the helpline in the SMS rows) but is in no messaging service');
 });
 
 test('helpline-volunteer: the volunteer answers, presses 1, and both sides hear each other', function () {

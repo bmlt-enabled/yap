@@ -104,19 +104,51 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
     }
 
     /**
-     * Wait for texts from $from to $to sent after the scenario started.
+     * Wait until at least $atLeast texts from $from to $to, sent since
+     * $since, have arrived and none is still on its way. A text Twilio could
+     * not deliver fails at once, with Twilio's reason (an unregistered A2P
+     * sender is error 30034).
      *
-     * @return list<MessageInfo>
+     * @return list<MessageInfo> the texts that arrived, oldest first
      */
     protected function waitForTexts(Rehearsal $rehearsal, string $from, string $to, \DateTimeImmutable $since, string $what, int $atLeast = 1, int $timeout = 60, ?callable $filter = null): array
     {
-        return $rehearsal->waitFor($what, $timeout, function () use ($rehearsal, $from, $to, $since, $atLeast, $filter) {
-            $texts = array_values(array_filter(
+        $last = [];
+        $matching = function () use ($rehearsal, $from, $to, $since, $filter, &$last): array {
+            return $last = array_values(array_filter(
                 $rehearsal->telephony->messages($from, $to, $since),
                 fn (MessageInfo $m) => $filter === null || $filter($m),
             ));
+        };
 
-            return count($texts) >= $atLeast ? array_reverse($texts) : null;
+        return $rehearsal->waitFor($what, $timeout, function () use ($matching, $atLeast, $from, $to, $rehearsal) {
+            $texts = $matching();
+            $failed = array_values(array_filter($texts, fn (MessageInfo $m) => $m->failed()));
+            if ($failed !== []) {
+                $roles = sprintf('the %s number to the %s number', $rehearsal->config->roleOf($from) ?? $from, $rehearsal->config->roleOf($to) ?? $to);
+                throw new RehearsalFailed(sprintf(
+                    "Twilio could not deliver %d text(s) from %s:\n  %s",
+                    count($failed),
+                    $roles,
+                    implode("\n  ", array_map(fn (MessageInfo $m) => sprintf('%s (%s): %s', $m->sid, $m->failure(), mb_substr($m->body, 0, 80)), $failed)),
+                ));
+            }
+            $arrived = array_values(array_filter($texts, fn (MessageInfo $m) => $m->arrived()));
+            $pending = count($texts) - count($arrived);
+
+            return count($arrived) >= $atLeast && $pending === 0 ? array_reverse($arrived) : null;
+        }, function () use (&$last) {
+            $pending = array_filter($last, fn (MessageInfo $m) => !$m->arrived());
+            if ($last === []) {
+                return 'Twilio has no record of any such text.';
+            }
+
+            return sprintf(
+                '%d arrived; %d sent but never confirmed as arrived: %s',
+                count($last) - count($pending),
+                count($pending),
+                implode(', ', array_map(fn (MessageInfo $m) => $m->sid, $pending)),
+            );
         });
     }
 

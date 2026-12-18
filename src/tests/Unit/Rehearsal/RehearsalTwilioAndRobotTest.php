@@ -3,6 +3,7 @@
 use App\Rehearsal\Audio;
 use App\Rehearsal\NumberGuard;
 use App\Rehearsal\RehearsalFailed;
+use App\Rehearsal\Telephony\MessageInfo;
 use App\Rehearsal\Telephony\NumberConfig;
 use App\Rehearsal\Telephony\TwilioTelephony;
 use Tests\Fakes\Rehearsal\FakeRehearsalWorld;
@@ -56,6 +57,69 @@ describe('TwilioTelephony', function () {
         twilioTelephony($http)->hangUp('CA1');
 
         expect($http->requests[0]['data'])->toMatchArray(['Status' => 'completed']);
+    });
+});
+
+describe('TwilioTelephony texts', function () {
+    $record = fn (string $sid, string $direction, string $status, string $body, ?int $error = null) => [
+        'sid' => $sid, 'from' => '+15550000001', 'to' => '+15550000002', 'body' => $body,
+        'direction' => $direction, 'status' => $status, 'error_code' => $error,
+        'date_created' => 'Fri, 18 Dec 2026 22:00:00 +0000',
+    ];
+
+    test('counts a text between two of the account\'s numbers once, and as arrived when it was received', function () use ($record) {
+        $http = new RecordingTwilioHttp([[200, ['messages' => [
+            $record('SMin1', 'inbound', 'received', 'Geneva Group 7:00 PM'),
+            $record('SMout2', 'outbound-api', 'sent', 'Lakeside 8:00 PM'),
+            $record('SMout1', 'outbound-api', 'sent', 'Geneva Group 7:00 PM'),
+        ], 'next_page_uri' => null]]]);
+
+        $texts = twilioTelephony($http)->messages('+15550000001', '+15550000002', new DateTimeImmutable('2026-12-18 21:00:00 UTC'));
+
+        expect(array_map(fn ($m) => [$m->sid, $m->status], $texts))->toEqualCanonicalizing([
+            ['SMout1', MessageInfo::ARRIVED],
+            ['SMout2', MessageInfo::PENDING],
+        ]);
+    });
+
+    test('a text carriers refused is failed, with what the error code means', function () use ($record) {
+        $http = new RecordingTwilioHttp([[200, ['messages' => [
+            $record('SMout1', 'outbound-api', 'undelivered', 'Geneva Group 7:00 PM', 30034),
+        ], 'next_page_uri' => null]]]);
+
+        $text = twilioTelephony($http)->messages('+15550000001', '+15550000002', new DateTimeImmutable('2026-12-18 21:00:00 UTC'))[0];
+
+        expect($text->failed())->toBeTrue()
+            ->and($text->failure())->toBe('error 30034: the sending number is not registered on an A2P 10DLC campaign');
+    });
+
+    test('finds the messaging service a number sends through, and its A2P campaign', function () {
+        $http = new RecordingTwilioHttp([
+            [200, ['services' => [['sid' => 'MG1', 'friendly_name' => 'Low Volume Mixed']]]],
+            [200, ['phone_numbers' => [['sid' => 'PN1', 'phone_number' => '+15550000001']]]],
+            [200, ['compliance' => [['sid' => 'QE1', 'us_app_to_person_usecase' => 'LOW_VOLUME', 'campaign_status' => 'VERIFIED']]]],
+        ]);
+
+        expect(twilioTelephony($http)->smsCampaign('PN1'))->toBe(['service' => 'Low Volume Mixed (MG1)', 'campaign' => 'LOW_VOLUME', 'status' => 'VERIFIED'])
+            ->and($http->requests[2]['url'])->toEndWith('/Services/MG1/Compliance/Usa2p');
+    });
+
+    test('knows when a messaging service takes the helpline\'s inbound texts instead of its own webhook', function () {
+        $http = new RecordingTwilioHttp([
+            [200, ['services' => [['sid' => 'MG1', 'friendly_name' => 'Sole Proprietor', 'use_inbound_webhook_on_number' => false]]]],
+            [200, ['phone_numbers' => [['sid' => 'PN1', 'phone_number' => '+15550000001']]]],
+        ]);
+
+        expect(twilioTelephony($http)->inboundSmsHandledBy('PN1'))->toBe('Sole Proprietor (MG1)');
+    });
+
+    test('a number in no messaging service has no campaign', function () {
+        $http = new RecordingTwilioHttp([
+            [200, ['services' => [['sid' => 'MG1', 'friendly_name' => 'Low Volume Mixed']]]],
+            [200, ['phone_numbers' => [['sid' => 'PN2', 'phone_number' => '+15550000003']]]],
+        ]);
+
+        expect(twilioTelephony($http)->smsCampaign('PN1'))->toBeNull();
     });
 });
 
