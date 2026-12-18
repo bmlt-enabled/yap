@@ -82,8 +82,9 @@ fi
 
 # --- the release zip ----------------------------------------------------------
 if [[ -f "$RELEASE" ]]; then
-    REHEARSAL_ZIP="$(cd "$(dirname "$RELEASE")" && pwd)/$(basename "$RELEASE")"
-    export REHEARSAL_ZIP
+    # Not REHEARSAL_ZIP: that is the postal code the rehearsal searches.
+    REHEARSAL_RELEASE_ZIP="$(cd "$(dirname "$RELEASE")" && pwd)/$(basename "$RELEASE")"
+    export REHEARSAL_RELEASE_ZIP
     LABEL="$(basename "$RELEASE" .zip)"
 else
     if [[ "$RELEASE" =~ ^https?:// ]]; then
@@ -95,7 +96,7 @@ else
     fi
     echo "== downloading $URL"
     curl -fsSL "$URL" -o "$WORK/yap.zip"
-    export REHEARSAL_ZIP="$WORK/yap.zip"
+    export REHEARSAL_RELEASE_ZIP="$WORK/yap.zip"
 fi
 
 # --- secrets the harness can make up ------------------------------------------

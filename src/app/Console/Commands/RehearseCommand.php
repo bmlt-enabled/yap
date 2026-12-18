@@ -112,7 +112,11 @@ class RehearseCommand extends Command
                 foreach ($guard->restore() as $restored) {
                     $say("Restored {$restored}");
                 }
-                @unlink($snapshot);
+                // Only the snapshot this run wrote: one an earlier run left
+                // (the run stopped before taking its own) is kept.
+                if ($guard->snapshotFile() !== null) {
+                    @unlink($guard->snapshotFile());
+                }
             } catch (Throwable $e) {
                 $this->error($redactor->redact($e->getMessage()));
                 $this->error("The original configuration is in {$snapshot}: php artisan yap:rehearse --restore-numbers={$snapshot}");
@@ -189,8 +193,8 @@ class RehearseCommand extends Command
         $handledBy = $rehearsal->telephony->inboundSmsHandledBy($rehearsal->numbers->sid('helpline'));
         if ($handledBy !== null) {
             $rehearsal->smsProblem = "the helpline number's inbound SMS go to messaging service {$handledBy}, not to the number's own webhook. "
-                . 'Set that service\'s incoming messages to "Defer to sender\'s webhook" to rehearse SMS.';
-            $rehearsal->notes[] = 'SMS rows skipped: ' . $rehearsal->smsProblem;
+                . 'Set that service\'s incoming messages to "Defer to sender\'s webhook" to rehearse texting the helpline.';
+            $rehearsal->notes[] = 'The SMS meeting search row is skipped (yap texting out, as in dialback and voicemail, is unaffected): ' . $rehearsal->smsProblem;
         }
         $this->checkSmsSenders($rehearsal, $say);
 

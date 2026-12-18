@@ -302,3 +302,26 @@ describe('write-config.php', function () {
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
 });
+
+describe('rehearse.sh and docker-compose.yml', function () {
+    test('never set a variable yap:rehearse reads for anything but what yap:rehearse reads it as', function () {
+        $root = __DIR__ . '/../../../..';
+        preg_match_all("/\\\$env\\('([A-Z_]+)'/", file_get_contents("{$root}/src/app/Rehearsal/RehearsalConfig.php"), $read);
+        $script = file_get_contents("{$root}/docker/rehearsal/rehearse.sh");
+        preg_match_all('/(?:^|\s|export\s+)(REHEARSAL_[A-Z_]+)=/m', $script, $assigned);
+        preg_match_all('/\$\{(REHEARSAL_[A-Z_]+)/', file_get_contents("{$root}/docker/rehearsal/docker-compose.yml"), $interpolated);
+
+        // Handed from the script to yap:rehearse on purpose, or given to the
+        // container with the same meaning.
+        $handoffs = [
+            'REHEARSAL_BASE_URL', 'REHEARSAL_ADMIN_URL', 'REHEARSAL_ROBOT_URL', 'REHEARSAL_ROBOT_POLL_URL', 'REHEARSAL_MAILPIT_URL',
+            'REHEARSAL_ROBOT_TOKEN', 'REHEARSAL_ADMIN_USERNAME', 'REHEARSAL_ADMIN_PASSWORD',
+            'REHEARSAL_TWILIO_ACCOUNT_SID', 'REHEARSAL_TWILIO_AUTH_TOKEN', 'REHEARSAL_GOOGLE_MAPS_API_KEY',
+        ];
+        $shared = array_values(array_intersect(array_unique([...$assigned[1], ...$interpolated[1]]), $read[1]));
+
+        expect(array_diff($shared, $handoffs))->toBe([])
+            ->and($read[1])->toContain('REHEARSAL_ZIP')
+            ->and($assigned[1])->toContain('REHEARSAL_RELEASE_ZIP');
+    });
+});

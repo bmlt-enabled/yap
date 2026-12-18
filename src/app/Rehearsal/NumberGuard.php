@@ -24,6 +24,9 @@ class NumberGuard
     /** @var array<string, NumberConfig> role => configuration before the rehearsal */
     private array $before = [];
 
+    /** The snapshot file this guard wrote, if any. */
+    private ?string $file = null;
+
     /** @var array<string, true> roles changed since the snapshot */
     private array $changed = [];
 
@@ -75,6 +78,17 @@ class NumberGuard
         chmod($file, 0600);
 
         $this->before = $before;
+        $this->file = $file;
+    }
+
+    /**
+     * The snapshot file this guard wrote, or null when it wrote none (it
+     * stopped before, or found one an earlier run left, which is not its to
+     * delete).
+     */
+    public function snapshotFile(): ?string
+    {
+        return $this->file;
     }
 
     /**

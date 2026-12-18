@@ -37,7 +37,7 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - ${REHEARSAL_ZIP:?set REHEARSAL_ZIP to the release zip}:/release/yap.zip:ro
+      - ${REHEARSAL_RELEASE_ZIP:?set REHEARSAL_RELEASE_ZIP to the release zip}:/release/yap.zip:ro
       - ${REHEARSAL_UPGRADE_DIR:-./empty}:/upgrade:ro
     environment:
       TRUSTED_PROXIES: "*"
