@@ -123,7 +123,7 @@ What to know:
 
 - **The first run takes a few minutes.** It builds the image (about 3 GB) and installs yap's packages. Later runs reuse both. The image is rebuilt when its Dockerfile or the Playwright version in `src/package-lock.json` changes, and packages are reinstalled when a lock file changes. Old images stay until you remove them (`docker image ls yap-rehearsal-runner`).
 - **`src/vendor` is installed by the container, in your checkout.** It is plain PHP, so it works on the host too. `src/node_modules` is not portable, so the container keeps its own in a Docker volume and leaves yours alone.
-- **Docker must share the folders it uses**: the checkout, and any `--release` zip, `--upgrade` file, `--report-dir` or `REHEARSAL_SNAPSHOT` outside it. The script checks before it starts. It uses the current Docker context. To use another, set `DOCKER_CONTEXT` (`docker context ls` lists them).
+- **Docker must share the folders it uses**: the checkout, and any `--release` zip, `--upgrade` file, `--report-dir` or `REHEARSAL_SNAPSHOT` outside it. The script checks before it starts. It uses the current Docker context. To use another, set `DOCKER_CONTEXT` (`docker context ls` lists them). Rootless Docker is not supported: the script says so and stops.
 - **Ctrl-C works as usual**: the numbers are restored and staging is torn down. `docker stop yap-rehearsal-runner` does the same. Let it finish.
 - **The container can control Docker on your machine**, because it starts staging through the mounted Docker socket. That is as much access as `rehearse.sh` has when you run it yourself. The env file is mounted read-only.
 - **To run something else in the container**, use `--exec`. It starts in `src/`:
