@@ -124,10 +124,19 @@ if [[ "$RESTORE" == "1" ]]; then
 fi
 
 [[ -n "$RELEASE" ]] || { echo "rehearse.sh: say what to rehearse: --release <tag|url|zip>" >&2; exit 2; }
-# What docker-compose.yml cannot start staging without: say so before the
-# download. yap:rehearse checks the rest of the settings.
+# As yap reads the setting: any case, spaces around it ignored, Google by default.
+REHEARSAL_GEOCODING_PROVIDER="$(printf '%s' "${REHEARSAL_GEOCODING_PROVIDER:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+export REHEARSAL_GEOCODING_PROVIDER="${REHEARSAL_GEOCODING_PROVIDER:-google}"
+# What staging cannot start or geocode without: say so before the download.
+# yap:rehearse checks the rest of the settings.
+required=(REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN NGROK_AUTHTOKEN)
+case "$REHEARSAL_GEOCODING_PROVIDER" in
+    google) ;;
+    bmlt_geo) required+=(REHEARSAL_BMLT_GEO_API_KEY) ;;
+    *) echo "rehearse.sh: REHEARSAL_GEOCODING_PROVIDER must be google or bmlt_geo" >&2; exit 2 ;;
+esac
 missing=()
-for name in REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN NGROK_AUTHTOKEN; do
+for name in "${required[@]}"; do
     [[ -n "${!name:-}" ]] || missing+=("$name")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then
@@ -221,7 +230,7 @@ redact() {
             push @pairs, [substr($n, 1), "[$label]"] if length($n) == 11 && $n =~ /^1/;
         }
         for my $var (qw(REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN REHEARSAL_ROBOT_TOKEN REHEARSAL_ADMIN_PASSWORD
-                        REHEARSAL_GOOGLE_MAPS_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_USERNAME REHEARSAL_BMLT_PASSWORD)) {
+                        REHEARSAL_GOOGLE_MAPS_API_KEY REHEARSAL_BMLT_GEO_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_USERNAME REHEARSAL_BMLT_PASSWORD)) {
             my $s = $ENV{$var} // ""; push @pairs, [$s, "[secret]"] if length($s) >= 6;
         }
         # The reserved ngrok host (a secret in CI), with or without its scheme.
@@ -339,7 +348,8 @@ done
 echo "   public URL: $PUBLIC_URL"
 
 # The Google Maps key the install really uses: the rehearsal's, or in upgrade
-# mode the old install's when none is given. Both redactors mask it.
+# mode the old install's when none is given. Both redactors mask it. With BMLT
+# Geo the install has none.
 INSTALL_GOOGLE_KEY="$("${COMPOSE[@]}" exec -T yap php -r 'include "/var/www/html/config.php"; echo $google_maps_api_key ?? "";' 2>/dev/null || true)"
 if [[ -n "$INSTALL_GOOGLE_KEY" ]]; then
     [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::add-mask::$INSTALL_GOOGLE_KEY"

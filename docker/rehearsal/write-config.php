@@ -48,6 +48,7 @@ const YAP_REHEARSAL_CONFIG_FORCED = [
     'SMTP_FROM_NAME' => 'smtp_from_name',
     // The rehearsal's key when it has one; the old install's is kept only
     // when it hasn't (rehearse.sh reads back whichever is used, to mask it).
+    // With BMLT Geo selected the install has neither.
     'GOOGLE_MAPS_API_KEY' => 'google_maps_api_key',
     // The rehearsal's BMLT root server, in both modes: the service body and
     // zip it seeds and searches belong to it.
@@ -67,10 +68,12 @@ const YAP_REHEARSAL_CONFIG_DEFAULTS = [
 const YAP_REHEARSAL_CONFIG_DROPPED = [
     'custom_extensions', 'fallback_number', 'helpline_fallback', 'helpline_bmlt_root_server', 'sms_blackhole',
     'twilio_api_key', 'twilio_api_secret', 'twilio_twiml_app_sid', 'bmlt_username', 'bmlt_password',
-    // A key for BMLT Geo, a real service; geocoding_provider is reset to
-    // Google below, which uses the rehearsal's own key (forced above).
-    'bmlt_geo_api_key',
 ];
+
+// The rehearsal's own or yap's default (Google), never the old install's: its
+// BMLT Geo key belongs to a real account. From YAP_SETTING_GEOCODING_PROVIDER
+// and BMLT_GEO_API_KEY, the names yap's own config generator takes.
+const YAP_REHEARSAL_CONFIG_GEOCODING = ['geocoding_provider', 'bmlt_geo_api_key'];
 
 // Reset to yap's default in upgrade mode. The rows follow yap's default call
 // and SMS flow: the default menu, digits, language, voice, prompts, search,
@@ -94,7 +97,7 @@ const YAP_REHEARSAL_CONFIG_RESET = [
     'timezone_default', 'result_count_max', 'meeting_search_radius', 'helpline_search_radius', 'meeting_result_sort',
     'call_routing_filter', 'custom_query', 'custom_geocoding', 'ignore_formats', 'include_unpublished', 'grace_minutes',
     'service_body_id', 'service_body_config_id', 'tomato_helpline_routing', 'tomato_meeting_search', 'tomato_url',
-    'geocoding_provider', 'bmlt_geo_url',
+    'bmlt_geo_url',
     // What is texted, and who may call or text.
     'time_format', 'include_format_details', 'include_distance_details', 'include_location_text', 'include_map_link',
     'sms_ask', 'sms_disable', 'sms_combine', 'sms_summary_page', 'sms_helpline_keyword', 'sms_bias_bypass',
@@ -147,7 +150,7 @@ $settings = $existing !== null ? readConfig($existing) : [];
 $forced = YAP_REHEARSAL_CONFIG_FORCED;
 $defaults = YAP_REHEARSAL_CONFIG_DEFAULTS;
 
-foreach (YAP_REHEARSAL_CONFIG_DROPPED as $name) {
+foreach ([...YAP_REHEARSAL_CONFIG_DROPPED, ...YAP_REHEARSAL_CONFIG_GEOCODING] as $name) {
     if (array_key_exists($name, $settings)) {
         unset($settings[$name]);
         fwrite(STDERR, "rehearsal: dropped {$name} from the old config.php\n");
@@ -199,6 +202,13 @@ foreach ($forced as $env => $name) {
         continue;
     }
     $settings[$name] = in_array($name, ['mysql_port', 'smtp_alt_port'], true) ? (int) $value : $value;
+}
+// Google is yap's default, so it is left unset, as on an install that never
+// chose a provider.
+if (getenv('YAP_SETTING_GEOCODING_PROVIDER') === 'bmlt_geo') {
+    unset($settings['google_maps_api_key']);
+    $settings['geocoding_provider'] = 'bmlt_geo';
+    $settings['bmlt_geo_api_key'] = (string) getenv('BMLT_GEO_API_KEY');
 }
 foreach ($defaults as $env => $name) {
     $value = getenv($env);

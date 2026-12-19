@@ -68,6 +68,7 @@ function fakeStaging(array $more = []): void
 {
     Http::fake($more + [
         R_ADMIN_URL . '/api/v1/login' => Http::response(['status' => 'success', 'token' => 'token-1', 'user' => ['username' => 'rehearsal-admin', 'is_admin' => 1]]),
+        R_ADMIN_URL . '/api/v1/settings' => Http::response(['settings' => [['key' => 'geocoding_provider', 'value' => 'google']]]),
         R_ADMIN_URL . '/api/v1/callHandling*' => Http::response(['data' => []]),
         R_ADMIN_URL . '/api/v1/volunteers*' => Http::response(['data' => []]),
     ]);
@@ -1083,4 +1084,79 @@ test('admin-ui: without Playwright the row is skipped and the run is not a pass;
 
     expect(runRehearsal(['scenarios' => ['admin-ui', 'blocklist'], '--no-retry' => true, '--no-admin-ui' => true]))->not->toBeNull()
         ->and(rehearsalReport())->not->toContain('### `admin-ui`');
+});
+
+/** Choose BMLT Geo for this test, on a staging install that geocodes with $installed (null: no such setting). */
+function rehearseBmltGeo(?string $installed, array $arguments, array $fakes = []): int
+{
+    putenv('REHEARSAL_GEOCODING_PROVIDER=bmlt_geo');
+    putenv('REHEARSAL_BMLT_GEO_API_KEY=geo_rehearsal_key');
+    try {
+        fakeStaging($fakes + [
+            R_ADMIN_URL . '/api/v1/settings' => Http::response(['settings' => $installed === null ? [] : [['key' => 'geocoding_provider', 'value' => $installed]]]),
+        ]);
+
+        return runRehearsal($arguments);
+    } finally {
+        putenv('REHEARSAL_GEOCODING_PROVIDER');
+        putenv('REHEARSAL_BMLT_GEO_API_KEY');
+    }
+}
+
+test('the report names the geocoding provider in its title, its Geocoding line and the JUnit suite', function () {
+    expect(rehearseBmltGeo('bmlt_geo', ['scenarios' => ['install']]))->toBe(0);
+    expect(rehearsalReport())->toStartWith("# yap release rehearsal, geocoding with BMLT Geo\n")
+        ->toContain("- **Geocoding:** BMLT Geo\n")
+        ->not->toContain('Google')
+        ->and(file_get_contents($this->reportDir . '/rehearsal-junit.xml'))->toContain('<testsuite name="yap release rehearsal, geocoding with BMLT Geo"');
+});
+
+test('a rehearsal is on Google Maps by default, also on a release without the setting', function (array $settings) {
+    fakeStaging([R_ADMIN_URL . '/api/v1/settings' => Http::response(['settings' => $settings])]);
+
+    expect(runRehearsal(['scenarios' => ['install']]))->toBe(0);
+    expect(rehearsalReport())->toStartWith("# yap release rehearsal, geocoding with Google Maps\n")
+        ->toContain("- **Geocoding:** Google Maps\n");
+})->with([
+    'with the setting' => [[['key' => 'geocoding_provider', 'value' => 'google']]],
+    'beta7' => [[['key' => 'title', 'value' => 'yap']]],
+]);
+
+test('stops before touching a number when staging does not geocode with the chosen provider', function (?string $installed, string $why) {
+    expect(rehearseBmltGeo($installed, ['scenarios' => ['install']]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('The staging install geocodes with Google Maps, not BMLT Geo')
+        ->toContain($why)
+        ->and($this->world->numberUpdates)->toBe([])
+        ->and(file_exists($this->snapshot))->toBeFalse();
+})->with([
+    'a release without the setting' => [null, 'This release has no geocoding_provider setting'],
+    'staging set to Google' => ['google', 'REHEARSAL_GEOCODING_PROVIDER'],
+]);
+
+test('the BMLT Geo key is masked wherever staging repeats it', function () {
+    $failed = rehearseBmltGeo('bmlt_geo', ['scenarios' => ['system-health'], '--no-retry' => true], [
+        R_ADMIN_URL . '/api/v1/upgrade' => Http::response(['status' => false, 'message' => 'BMLT Geo rejected geo_rehearsal_key', 'checks' => []]),
+        R_ADMIN_URL . '/api/v1/databaseSchema' => Http::response(['pending' => false]),
+        R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['failures' => [], 'last_7_days' => 0]),
+    ]);
+
+    expect($failed)->toBe(1)
+        ->and(rehearsalReport())->toContain('BMLT Geo rejected [secret]')->not->toContain('geo_rehearsal_key')
+        ->and(file_get_contents($this->reportDir . '/rehearsal-junit.xml'))->toContain('BMLT Geo rejected [secret]')->not->toContain('geo_rehearsal_key');
+});
+
+test('--geocoding-rows runs the rows that geocode, along with any scenario given, and no others', function () {
+    // Nobody answers and nothing is faked past seeding: the rows fail, but which ran is what counts.
+    rehearseBmltGeo('bmlt_geo', ['scenarios' => ['install'], '--geocoding-rows' => true, '--no-retry' => true], [
+        R_ADMIN_URL . '/api/v1/voicemail*' => Http::response([], 500),
+        R_ADMIN_URL . '/api/v1/reports*' => Http::response([], 500),
+        R_ADMIN_URL . '/api/v1/upgrade*' => Http::response([], 500),
+        R_ADMIN_URL . '/api/v1/databaseSchema*' => Http::response([], 500),
+        R_ADMIN_URL . '/api/v1/webhookFailures*' => Http::response([], 500),
+    ]);
+
+    preg_match_all('/^### `([a-z-]+)`/m', rehearsalReport(), $ran);
+    expect($ran[1])->toBe(['install', 'meeting-search', 'voice-location-search', 'sms-meeting-search',
+        'voicemail-notifications', 'admin-voicemail', 'admin-reports', 'system-health']);
 });
