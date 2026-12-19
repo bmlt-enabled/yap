@@ -61,7 +61,7 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
 | admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above that yap records a call event for. The call detail records list a call only through its events, so two calls are not looked for: the blocklist's allowed call, which only reaches the menu, and the wrong-PIN dialback. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
 | admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`; without them the row is incomplete); a temporary service-body admin sees only their service body. |
-| admin UI | `admin-ui` | The Playwright spec in `src/e2e/rehearsal/` passes in a browser: sign-in, reports (which need a call from the rows above) and System Health. It runs last. Without Playwright installed in `src/` the row is skipped, so the run is not a pass; `--no-admin-ui` leaves it out on purpose. |
+| admin UI | `admin-ui` | The Playwright spec in `src/e2e/rehearsal/` passes in a browser: sign-in, reports (which need a call from the rows above) and System Health. It runs last. Without `REHEARSAL_BMLT_USERNAME`/`PASSWORD` its BMLT sign-in test is skipped, so the row is incomplete, as the admin logins row is. Without Playwright installed in `src/` the row is skipped, so the run is not a pass; `--no-admin-ui` leaves it out on purpose. |
 
 Retries and failures:
 
@@ -82,7 +82,7 @@ The rehearsal needs four numbers on one account: a helpline, a caller, and two v
 - **Let the numbers handle their own texts.** If the numbers are in a Messaging Service, set its incoming messages to *Defer to sender's webhook*. Otherwise the service's webhook gets the texts sent to the helpline, and the SMS meeting search row can't run. The harness checks this and skips that row, saying why. Rows where yap only sends texts (dialback, voicemail) still run.
 - **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`, in E.164 (`+15551234567`) and separated by commas. An entry in any other form would protect nothing, so the rehearsal refuses to start on one. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
 
-The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. Each number Twilio finds must be exactly the one configured (Twilio's lookup also matches partial numbers) and not a protected number. The harness writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted:
+The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. While a number is in the rehearsal its fallback URLs and TwiML App SID are cleared, so a staging error or timeout reaches nothing outside the rehearsal (a fallback may point at a live install). Each number Twilio finds must be exactly the one configured (Twilio's lookup also matches partial numbers) and not a protected number. The harness writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted:
 
 - `yap:rehearse` restores them when the run ends, or fails.
 - `rehearse.sh` restores them from the snapshot when it is interrupted (Ctrl-C, or a cancelled or timed-out CI job).
@@ -167,7 +167,7 @@ A full run places roughly 25–30 calls. Most legs last under two minutes. Each 
 - with transcription minutes on the robot legs
 - with about a dozen texts
 
-At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default; the two readings calls get at least 420 s, so a long reading reaches its copyright line), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
+At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default; the two readings calls get at least 420 s, and hold the line that long, so a long reading reaches its copyright line), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
 
 ## Upgrade mode (section 3), local only
 

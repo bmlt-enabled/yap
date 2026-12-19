@@ -244,16 +244,20 @@ class Rehearsal
     {
         $after = $this->mark();
         $name = "{$party}-" . strtolower($language);
+        $timeLimit ??= $this->config->callTimeLimit;
+        // Each of the leg's TwiML documents holds the line at least as long as
+        // the call may last, so the time limit, not the hold, ends the call.
+        $hold = max(LegTwiml::HOLD_SECONDS, $timeLimit);
         $sid = $this->telephony->placeCall(
             $from,
             $to,
-            LegTwiml::start($this->robot->transcriptUrl($party), $name, $language),
-            $timeLimit ?? $this->config->callTimeLimit,
+            LegTwiml::start($this->robot->transcriptUrl($party), $name, $language, $hold),
+            $timeLimit,
         );
         $this->placed[$sid] = $party;
         $this->log("  ☎ {$party} {$from} → {$to} ({$sid})");
 
-        return new LiveCall($this, $party, $sid, $name, $language, $after);
+        return new LiveCall($this, $party, $sid, $name, $language, $after, $hold);
     }
 
     /** The caller calls the helpline. */

@@ -36,6 +36,9 @@ class FakeRehearsalWorld implements Telephony, Robot
     /** @var list<array{sid: string, twiml: string}> */
     public array $callUpdates = [];
 
+    /** @var array<string, int> sid => the time limit the call was placed with */
+    public array $timeLimits = [];
+
     /** @var list<MessageInfo> */
     public array $messages = [];
 
@@ -186,6 +189,7 @@ class FakeRehearsalWorld implements Telephony, Robot
     public function placeCall(string $from, string $to, string $twiml, int $timeLimit): string
     {
         $sid = $this->sid();
+        $this->timeLimits[$sid] = $timeLimit;
         $this->calls[$sid] = new CallInfo($sid, $from, $to, 'in-progress', 'outbound-api', $this->now());
         // Twilio delivers the call to the helpline as a second, inbound leg.
         if ($this->logsInboundLegs) {

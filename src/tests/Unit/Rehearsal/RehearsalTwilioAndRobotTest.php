@@ -216,16 +216,32 @@ describe('NumberGuard', function () {
         $this->guard->snapshot(['helpline' => '+15550000001'], $this->file);
     })->throws(RehearsalFailed::class, 'SIP trunk');
 
-    test('only repoints numbers from the snapshot, and clears an application SID', function () {
+    test('only repoints numbers from the snapshot, and clears an application SID and the fallback', function () {
         $this->guard->snapshot(['helpline' => '+15550000001'], $this->file);
         $this->guard->point('helpline', ['voiceUrl' => 'https://staging.test/index.php']);
 
         expect($this->world->numberUpdates[0]['fields'])->toBe([
-            'voiceUrl' => 'https://staging.test/index.php', 'voiceMethod' => 'POST', 'voiceApplicationSid' => '',
+            'voiceUrl' => 'https://staging.test/index.php', 'voiceMethod' => 'POST', 'voiceApplicationSid' => '', 'voiceFallbackUrl' => '',
         ]);
 
         $this->guard->point('production', ['voiceUrl' => 'https://staging.test/index.php']);
     })->throws(RehearsalFailed::class, 'Refusing to change the production number');
+
+    test('a live fallback URL is off while the number is in the rehearsal, and back afterwards', function () {
+        foreach (['voiceFallbackUrl', 'smsFallbackUrl'] as $field) {
+            $this->world->numbers['+15550000001']->fields[$field] = 'https://production.example/index.php';
+        }
+        $this->guard->snapshot(['helpline' => '+15550000001'], $this->file);
+        $this->guard->point('helpline', ['voiceUrl' => 'https://staging.test/index.php', 'smsUrl' => 'https://staging.test/sms-gateway.php']);
+
+        $during = $this->world->numbers['+15550000001']->fields;
+        expect($during['voiceFallbackUrl'])->toBe('')->and($during['smsFallbackUrl'])->toBe('');
+
+        $this->guard->restore();
+        $after = $this->world->numbers['+15550000001']->fields;
+        expect($after['voiceFallbackUrl'])->toBe('https://production.example/index.php')
+            ->and($after['smsFallbackUrl'])->toBe('https://production.example/index.php');
+    });
 
     test('restores the numbers it changed, and leaves the rest alone', function () {
         $this->guard->snapshot(['helpline' => '+15550000001', 'caller' => '+15550000002'], $this->file);
