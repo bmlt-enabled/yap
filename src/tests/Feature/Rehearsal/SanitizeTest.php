@@ -76,6 +76,32 @@ test('--credentials locks the accounts out and leaves the rest for after the upg
         ->and(DB::table('records')->count())->toBe(1);
 });
 
+test('an upgraded copy has BMLT sign-in off until it is cleared, then on', function () {
+    $dir = sys_get_temp_dir() . '/rehearsal-bmlt-' . uniqid();
+    mkdir($dir);
+    file_put_contents("{$dir}/old.php", "<?php\nstatic \$title = 'Old helpline';\nstatic \$bmlt_auth = true;\n");
+    $read = fn () => (static function (string $file) {
+        include $file;
+
+        return get_defined_vars();
+    })("{$dir}/config.php");
+    try {
+        // The real write-config.php, as the entrypoint runs it before Apache starts.
+        $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, ['PATH' => getenv('PATH')]);
+        $log = stream_get_contents($pipes[2]);
+        expect(proc_close($process))->toBe(0, $log)
+            ->and($read())->toMatchArray(['title' => 'Old helpline', 'bmlt_auth' => false]);
+
+        expect(yapRehearsalUnlockBmltLogin("{$dir}/config.php"))->toBeTrue()
+            ->and($read())->toHaveKey('title')->not->toHaveKey('bmlt_auth')
+            // Once is enough; a fresh install's config.php has no lock to lift.
+            ->and(yapRehearsalUnlockBmltLogin("{$dir}/config.php"))->toBeFalse();
+    } finally {
+        array_map('unlink', glob("{$dir}/*"));
+        rmdir($dir);
+    }
+});
+
 test('install.json records that the copy was cleared, keeping what it held', function () {
     $file = tempnam(sys_get_temp_dir(), 'install');
     file_put_contents($file, '{"ok":true,"mode":"upgrade"}');

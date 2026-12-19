@@ -395,9 +395,11 @@ describe('write-config.php', function () {
             'twilio_account_sid' => 'ACrehearsal',
             'google_maps_api_key' => 'rehearsal-key',
             'webchat_enabled' => true,
+            // Off until sanitize.php has cleared the copy, whatever the old install had.
+            'bmlt_auth' => false,
         ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'numeric_contact', 'bmlt_username'])
             // The rows follow yap's default menu: the copy's own is reset, and listed.
-            ->not->toHaveKeys(['language', 'language_selections', 'en_US_greeting', 'digit_map_search_type', 'time_format', 'bmlt_auth'])
+            ->not->toHaveKeys(['language', 'language_selections', 'en_US_greeting', 'digit_map_search_type', 'time_format'])
             ->and($reset)->toBe(['language_selections', 'en_US_greeting', 'digit_map_search_type', 'language', 'time_format', 'bmlt_auth'])
             ->and($log)->toContain("rehearsal: reset language_selections to yap's default")
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');

@@ -102,10 +102,12 @@ class RehearsalConfig
             caller: self::normalize($env('REHEARSAL_CALLER_NUMBER')),
             volunteerMale: self::normalize($env('REHEARSAL_VOLUNTEER_MALE_NUMBER')),
             volunteerFemale: self::normalize($env('REHEARSAL_VOLUNTEER_FEMALE_NUMBER')),
+            // An entry with no digits stays as written, so problems() refuses
+            // it instead of it silently protecting nothing.
             protectedNumbers: array_values(array_filter(array_map(
-                fn (string $n) => self::normalize($n),
+                fn (string $n) => self::normalize($n) ?: trim($n),
                 explode(',', $env('REHEARSAL_PROTECTED_NUMBERS')),
-            ))),
+            ), fn (string $n) => $n !== '')),
             serviceBodyId: (int) $env('REHEARSAL_SERVICE_BODY_ID', '1006'),
             zip: $env('REHEARSAL_ZIP', '14456'),
             city: $city,

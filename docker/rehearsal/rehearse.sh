@@ -331,7 +331,7 @@ if [[ "${REHEARSAL_UPGRADE:-0}" == "1" ]]; then
         "$LOCAL_URL/api/v1/login" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["token"] ?? "";')"
     [[ -n "$TOKEN" ]] || { echo "rehearse.sh: could not log in to the upgraded install" >&2; exit 1; }
     curl -fsS -X POST -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" "$LOCAL_URL/api/v1/databaseSchema/upgrade" \
-        | tee "$REPORT_DIR/database-upgrade.json"
+        | redact | tee "$REPORT_DIR/database-upgrade.json"
     echo
     # The copy is upgraded: now remove every real contact and credential in
     # it, before any number points here. yap:rehearse refuses to run on an

@@ -154,6 +154,8 @@ Each run writes:
 - `staging-apache.log` and `staging-laravel.log`, from the staging container.
 - `database-upgrade.json`, in upgrade mode only.
 
+The report and the JUnit file are rewritten after setup and after each scenario, then replaced by the final ones. A run stopped partway (Ctrl-C, a cancelled job, the step timeout) leaves the last of these. It shows the rows that ran, says the run did not finish, and is not a pass.
+
 Everything is redacted before it is written:
 
 - The rehearsal's numbers become their role (`[helpline]`, `[volunteerFemale]` …), and any other phone number becomes `[other number]`. System Health's Twilio checks can name another number on the account, such as a live helpline's.
@@ -188,11 +190,12 @@ The staging container:
 
 1. unpacks the old code
 2. restores the dump into its own MariaDB 10.6. MySQL 8's `utf8mb4_0900_ai_ci` collation, which MariaDB before 11.4 doesn't know, is rewritten to `utf8mb4_unicode_ci`, as the repository's own upgrade test does.
-3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) and signed-in web sessions are cleared too. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
+3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) and signed-in web sessions are cleared too. Only the rehearsal admin, added afterwards, can sign in: BMLT sign-in is off until step 8 has cleared the copy (see step 5).
 4. replaces the code with the release
 5. writes `config.php` from the old one, minus anything that reaches a real person or account, and with the call and SMS flow settings reset (see below):
    - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
    - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
+   - BMLT sign-in is turned off (`bmlt_auth = false`). Any account on the rehearsal's root server could otherwise sign in, and its service body IDs can match the copy's real ones, which would show it their real volunteers. Step 8 turns it back on once nothing real is left
 6. starts the release, whose first request upgrades the copied database
 7. runs System Health's one-time database upgrade
 8. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.php`, which a test runs against yap's current schema):
@@ -200,6 +203,8 @@ The staging container:
    - call records (dialback rings a caller found by PIN there)
    - conference participants, chat sessions, alerts and recorded webhook failures
    - again, every real account's password, its API tokens, and the dialback PINs
+
+   Then it turns BMLT sign-in back on, for the `admin-logins` row.
 
    The tables stay, upgraded. Only their rows go. The test fails on any table in yap's schema that the script doesn't list as cleared, locked or kept, so a new table has to be classified.
 
