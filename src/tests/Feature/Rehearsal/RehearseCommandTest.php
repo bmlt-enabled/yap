@@ -567,6 +567,14 @@ test('a prompt that arrives in the same transcript segment as the one before it 
 
     expect(rehearsalReport())->toContain('main menu 3 → Just for Today read through')
         ->toContain('main menu 4 → Spiritual Principle a Day read through');
+
+    // A reading may outlast the default 240 s: each readings call is placed
+    // with 420 s, and the TwiML after pressing 3 or 4 holds the line that long,
+    // so neither cuts the reading off.
+    $press = collect($world->callUpdates)->first(fn ($u) => str_contains($u['twiml'], 'digits="3"'));
+    preg_match_all('/<Pause length="(\d+)"\/>/', $press['twiml'], $pauses);
+    expect(array_sum($pauses[1]))->toBeGreaterThanOrEqual(420)
+        ->and($world->timeLimits[$press['sid']])->toBe(420);
 });
 
 test('a snapshot an earlier run left behind is neither replaced nor deleted', function (bool $loginFails) {

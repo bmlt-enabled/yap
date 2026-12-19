@@ -25,6 +25,8 @@ class LiveCall
         private string $transcription,
         private string $language,
         int $after,
+        /** Seconds each TwiML document of this leg holds the line after acting. */
+        private int $hold = LegTwiml::HOLD_SECONDS,
     ) {
         $this->since = $after;
     }
@@ -150,7 +152,7 @@ class LiveCall
     {
         $this->acted();
         $this->rehearsal->log("    ⌨ {$this->party} presses {$digits}");
-        $this->rehearsal->telephony->updateCall($this->sid, LegTwiml::press($digits));
+        $this->rehearsal->telephony->updateCall($this->sid, LegTwiml::press($digits, $this->hold));
 
         return $this;
     }
@@ -160,7 +162,7 @@ class LiveCall
     {
         $this->acted();
         $this->rehearsal->log("    🗣 {$this->party} says \"{$text}\"");
-        $this->rehearsal->telephony->updateCall($this->sid, LegTwiml::say($text, language: $this->language, times: $times));
+        $this->rehearsal->telephony->updateCall($this->sid, LegTwiml::say($text, $this->hold, $this->language, $times));
 
         return $this;
     }
@@ -185,6 +187,7 @@ class LiveCall
             $name,
             $language,
             $digits,
+            $this->hold,
         ));
         $this->transcription = $name;
         $this->language = $language;

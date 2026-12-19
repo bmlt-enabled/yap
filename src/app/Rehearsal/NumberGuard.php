@@ -113,7 +113,11 @@ class NumberGuard
 
     /**
      * Repoint the number playing $role. Fields not given keep their value,
-     * except an application SID, which would override the URLs and is cleared.
+     * except two that would send the rehearsal's calls and texts elsewhere,
+     * which are cleared with the URL they belong to: an application SID
+     * (Twilio uses it instead of the URL) and a fallback URL (Twilio calls it
+     * when staging errors or times out, and it may be a live install).
+     * restore() puts both back from the snapshot.
      *
      * @param array<string, string> $fields NumberConfig::FIELDS keys
      */
@@ -127,10 +131,10 @@ class NumberGuard
             throw new \InvalidArgumentException('Unknown number fields: ' . implode(', ', $unknown));
         }
         if (isset($fields['voiceUrl'])) {
-            $fields += ['voiceMethod' => 'POST', 'voiceApplicationSid' => ''];
+            $fields += ['voiceMethod' => 'POST', 'voiceApplicationSid' => '', 'voiceFallbackUrl' => ''];
         }
         if (isset($fields['smsUrl'])) {
-            $fields += ['smsMethod' => 'POST', 'smsApplicationSid' => ''];
+            $fields += ['smsMethod' => 'POST', 'smsApplicationSid' => '', 'smsFallbackUrl' => ''];
         }
 
         $this->changed[$role] = true;
