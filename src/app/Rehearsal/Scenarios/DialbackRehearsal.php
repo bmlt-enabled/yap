@@ -83,6 +83,7 @@ class DialbackRehearsal extends BaseRehearsalScenario
         }
         $outcome->check('a wrong PIN → "invalid pin entry", nobody rung');
         $wrong->hangUp();
-        $this->track($rehearsal, $outcome, $wrong, 'helpline leg (wrong PIN)');
+        // yap records the dialback event only for a valid PIN.
+        $this->track($rehearsal, $outcome, $wrong, 'helpline leg (wrong PIN)', inReports: false);
     }
 }

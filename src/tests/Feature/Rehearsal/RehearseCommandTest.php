@@ -402,24 +402,44 @@ test('admin-logins: the service-body admin is restricted, and deleted afterwards
     expect($logins)->toBe(3);
 });
 
-/** A blocklist run whose allowed call reaches the menu, for admin-reports to look for. */
-function blocklistThenReports(FakeRehearsalWorld $world): int
+/** A custom-extensions call (yap records a call event for it), then admin-reports. */
+function extensionThenReports(FakeRehearsalWorld $world): int
 {
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+        if (str_contains($twiml, 'digits="7wwww5#"')) {
+            $world->toneFetched();
+            $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+        }
+    });
+
+    return runRehearsal(['scenarios' => ['custom-extensions', 'admin-reports'], '--no-retry' => true]);
+}
+
+test('admin-reports does not look for calls yap records no call event for', function () {
+    fakeStaging([R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
+    $world = $this->world;
     $world->onPlace(function (string $sid) use ($world) {
         if (str_contains(urldecode(helplineVoiceUrl($world)), 'override_blocklist=' . R_CALLER)) {
             $world->setStatus($sid, 'busy');
         } else {
-            $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.');
+            $world->heard($sid, R_MENU);
         }
     });
 
-    return runRehearsal(['scenarios' => ['blocklist', 'admin-reports'], '--no-retry' => true]);
-}
+    runRehearsal(['scenarios' => ['blocklist', 'admin-reports'], '--no-retry' => true]);
+
+    // The allowed call only reached the menu: the reports never list it, so
+    // admin-reports has nothing to look for, instead of failing on it.
+    expect(rehearsalReport())->toContain('### `blocklist` — ✅ pass')
+        ->toContain('admin-reports does not look for the helpline leg: yap records no call event for it')
+        ->toContain('### `admin-reports` — ⏭️ skipped')->not->toContain('Missing from the reports');
+});
 
 test('admin-reports waits its full 90 s within yap\'s API limit, then names the missing call', function () {
     fakeStaging([R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
 
-    expect(blocklistThenReports($this->world))->toBe(1);
+    expect(extensionThenReports($this->world))->toBe(1);
 
     // Two report reads per look, every 5 s for 90 s, and two more to name
     // what is missing: about 26 a minute, inside yap's 60 API calls a minute.
@@ -433,10 +453,10 @@ test('admin-reports leaves a call unchecked when Twilio\'s log never showed its 
     fakeStaging([R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
     $this->world->logsInboundLegs = false;
 
-    expect(blocklistThenReports($this->world))->toBe(1);
+    expect(extensionThenReports($this->world))->toBe(1);
 
     expect(rehearsalReport())->toContain("Twilio's call log did not show the helpline leg of call")
-        ->toContain("- ⚠️ not checked: in the call detail records: blocklist: helpline leg (")
+        ->toContain("- ⚠️ not checked: in the call detail records: custom-extensions: helpline leg (")
         ->toContain("all 0 helpline calls this run found in Twilio's log are in the call detail records");
 });
 
@@ -901,5 +921,6 @@ test('dialback: the volunteer calls back with the PIN and reaches the caller; a 
     expect(rehearseScenario('dialback'))->toContain('### `dialback` — ✅ pass')
         ->toContain('volunteer 1 texted dialback PIN 1234567 when yap dialed them')
         ->toContain('9 + PIN 1234567 → yap rang the original caller [caller] from the helpline')
-        ->toContain('a wrong PIN → "invalid pin entry", nobody rung');
+        ->toContain('a wrong PIN → "invalid pin entry", nobody rung')
+        ->toContain('admin-reports does not look for the helpline leg (wrong PIN): yap records no call event for it');
 });

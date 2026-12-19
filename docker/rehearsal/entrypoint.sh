@@ -47,10 +47,16 @@ if [ ! -f "$DOCROOT/index.php" ]; then
         dump=$(ls /upgrade/database.sql.gz /upgrade/database.sql 2>/dev/null | head -n 1)
         [ -n "$dump" ] || { echo "rehearsal: mount the 4.5.3 dump at /upgrade/database.sql(.gz)" >&2; exit 1; }
         echo "rehearsal: restoring the 4.5.3 database from $(basename "$dump")"
+        # MySQL 8 writes utf8mb4_0900_ai_ci, which MariaDB before 11.4 doesn't
+        # know: rewrite it to utf8mb4_unicode_ci, as tests/Upgrade/restore-fixture.sh
+        # does (and what yap's config/database.php uses anyway).
         case "$dump" in
-            *.gz) gunzip -c "$dump" | mysql_cli "$MYSQL_DATABASE" ;;
-            *) mysql_cli "$MYSQL_DATABASE" < "$dump" ;;
-        esac
+            *.gz) gunzip -c "$dump" ;;
+            *) cat "$dump" ;;
+        esac | sed -e 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g' | mysql_cli --default-character-set=utf8mb4 "$MYSQL_DATABASE"
+        # Before Apache serves anything (ngrok makes it public): no real
+        # account can sign in. The rest is cleared once the copy is upgraded.
+        yap-rehearsal-sanitize --credentials
         php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php" "$old_config"
         rm -rf "$old"
     else

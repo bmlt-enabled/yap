@@ -42,11 +42,12 @@ class BlocklistRehearsal extends BaseRehearsalScenario
         }
         $outcome->check("{$caller} on the blocklist → call rejected ({$ended->status}, 0s), nothing heard");
         $outcome->evidence('blocked call', $blocked->sid);
-        $outcome->note('admin-reports does not look for the rejected call: the blocklist answers before yap handles the call, and whether a rejected call gets a call record is not part of this check.');
+        $outcome->note('admin-reports does not look for the rejected call: the blocklist answers before yap handles it.');
 
         $allowed = $this->callMenu($rehearsal, $outcome, ['override_blocklist' => self::OTHER]);
         $outcome->check("{$caller} not on the blocklist → reached the menu");
         $allowed->hangUp();
-        $this->track($rehearsal, $outcome, $allowed);
+        // It only reaches the menu, which records no call event.
+        $this->track($rehearsal, $outcome, $allowed, inReports: false);
     }
 }

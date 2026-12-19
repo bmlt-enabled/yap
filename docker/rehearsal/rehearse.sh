@@ -97,6 +97,9 @@ fi
 # the zip and the upgrade files are staged next to this script, not in $TMPDIR.
 mkdir -p "$WORK_ROOT"
 WORK="$(mktemp -d "$WORK_ROOT/yap-rehearsal.XXXXXX")"
+# Until teardown takes over: an early exit (a mistyped --upgrade path) still
+# removes what was staged, which after --upgrade includes the old config.php.
+trap 'rm -rf "$WORK"' EXIT
 REPORT_DIR="${REPORT_DIR:-$PWD/rehearsal-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$REPORT_DIR"
 REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
@@ -330,7 +333,11 @@ if [[ "$ADMIN_UI" == "1" ]]; then
         in_background admin_ui || status=1
         [[ -f "$WORK/admin-ui-junit.xml" ]] && redact < "$WORK/admin-ui-junit.xml" > "$REPORT_DIR/admin-ui-junit.xml"
     else
-        echo "== admin UI skipped: run npm ci in src/ (and npx playwright install chromium) to include it"
+        # Not a silent pass: the run fails, and the report says why.
+        echo "rehearse.sh: the admin UI was not checked: run npm ci in src/ (and npx playwright install chromium), or pass --no-admin-ui to leave it out" >&2
+        printf '\n**Admin UI (Playwright): not run.** Playwright is not installed in src/, so the browser check did not run; the run fails. Pass `--no-admin-ui` to leave it out on purpose.\n' \
+            >> "$REPORT_DIR/rehearsal-report.md"
+        status=1
     fi
 fi
 
