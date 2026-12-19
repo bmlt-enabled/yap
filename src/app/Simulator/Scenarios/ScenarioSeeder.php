@@ -60,6 +60,11 @@ class ScenarioSeeder
     /**
      * A volunteer on shift all day, every day.
      *
+     * The shift ends at 11:59:59 PM, not 11:59 PM as the admin's 24/7 button
+     * writes it: routing keeps a volunteer while now <= the end, so an
+     * 11:59 PM end leaves nobody on shift from 23:59:00 to midnight, and a
+     * simulator or rehearsal run in that minute fails.
+     *
      * @return array<string, mixed>
      */
     public static function volunteer(
@@ -71,7 +76,7 @@ class ScenarioSeeder
     ): array {
         $shifts = [];
         foreach (range(1, 7) as $day) {
-            $shifts[] = ['day' => $day, 'tz' => 'UTC', 'start_time' => '12:00 AM', 'end_time' => '11:59 PM', 'type' => $type];
+            $shifts[] = ['day' => $day, 'tz' => 'UTC', 'start_time' => '12:00 AM', 'end_time' => '11:59:59 PM', 'type' => $type];
         }
 
         return [
