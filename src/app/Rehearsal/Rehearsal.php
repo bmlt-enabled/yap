@@ -90,17 +90,13 @@ class Rehearsal
     // --- waiting -------------------------------------------------------------
 
     /**
-     * Poll $probe once a second until it returns something other than null or
-     * false, and return that. Throws after $timeout seconds.
+     * Poll $probe every $every seconds until it returns something other than
+     * null or false, and return that. Throws after $timeout seconds.
      *
      * @template T
      * @param callable(): (T|null|false) $probe
      * @param ?callable(): string $explain detail for the timeout message
      * @return T
-     */
-    /**
-     * Probe every $every seconds until it returns something other than null
-     * or false, or fail after $timeout seconds.
      */
     public function waitFor(string $what, int $timeout, callable $probe, ?callable $explain = null, int $every = 1): mixed
     {
@@ -265,15 +261,18 @@ class Rehearsal
 
     /**
      * Find the inbound leg yap answered for a call the harness placed to the
-     * helpline, and remember it for the reports check.
+     * helpline and, unless $inReports is false, remember it for the reports
+     * check.
      */
-    public function trackHelplineLeg(LiveCall $call): ?string
+    public function trackHelplineLeg(LiveCall $call, bool $inReports = true): ?string
     {
         $info = $this->telephony->call($call->sid);
         $since = $info->startTime ?? $this->startedAt;
         foreach ($this->telephony->calls($info->from, $this->config->helpline, $since->modify('-30 seconds')) as $leg) {
             if ($leg->sid !== $call->sid && $leg->direction === 'inbound') {
-                $this->helplineCalls[$leg->sid] = $this->scenario;
+                if ($inReports) {
+                    $this->helplineCalls[$leg->sid] = $this->scenario;
+                }
 
                 return $leg->sid;
             }

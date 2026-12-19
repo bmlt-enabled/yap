@@ -59,7 +59,7 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | readings | `readings` | The Just for Today and the Spiritual Principle a Day play by phone. There is no SMS path for readings to test. |
 | custom extension | `custom-extensions` | The custom extension's greeting plays (Twilio fetches it from the robot), and the dialed extension is reached. |
 | blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
-| admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
+| admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above that yap records a call event for. The call detail records list a call only through its events, so two calls are not looked for: the blocklist's allowed call, which only reaches the menu, and the wrong-PIN dialback. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
 | admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`; without them the row is incomplete); a temporary service-body admin sees only their service body. |
 
 Retries and failures:
@@ -180,21 +180,23 @@ docker/rehearsal/rehearse.sh --release 5.0.0-beta7 \
 The staging container:
 
 1. unpacks the old code
-2. restores the dump into its own MariaDB
-3. replaces the code with the release
-4. writes `config.php` from the old one, minus anything that reaches a real person or account:
+2. restores the dump into its own MariaDB 10.6. MySQL 8's `utf8mb4_0900_ai_ci` collation, which MariaDB before 11.4 doesn't know, is rewritten to `utf8mb4_unicode_ci`, as the repository's own upgrade test does.
+3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Sessions are cleared. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
+4. replaces the code with the release
+5. writes `config.php` from the old one, minus anything that reaches a real person or account:
    - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
    - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
-5. starts the release, whose first request upgrades the copied database
-6. runs System Health's one-time database upgrade
-7. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.sh`):
+6. starts the release, whose first request upgrades the copied database
+7. runs System Health's one-time database upgrade
+8. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.sh`):
    - every service body's call handling, volunteers, groups and setting overrides (including per-service-body Twilio credentials)
    - call records (dialback rings a caller found by PIN there)
    - conference participants, chat sessions and alerts
+   - again, every real account's password, API tokens and sessions
 
    The tables stay, upgraded. Only their rows go.
 
-Then the rows run as usual, against the rehearsal's own service body. `yap:rehearse` refuses to point any number at an upgraded copy that step 7 hasn't cleared.
+Then the rows run as usual, against the rehearsal's own service body. `yap:rehearse` refuses to point any number at an upgraded copy that step 8 hasn't cleared.
 
 **Real production data never goes into CI, artifacts or the repository.** `rehearse.sh` refuses `--upgrade` when it runs in GitHub Actions. Keep the report directory local, and delete the containers (the default, without `--keep`) when you are done.
 
