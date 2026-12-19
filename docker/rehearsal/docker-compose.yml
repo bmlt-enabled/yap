@@ -81,8 +81,13 @@ services:
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?set NGROK_AUTHTOKEN}
       NGROK_DOMAIN: ${NGROK_DOMAIN:-}
+    # Replacing the image's entrypoint drops the --config it adds for
+    # /var/lib/ngrok/ngrok.yml, which sets web_addr 0.0.0.0:4040. Without it
+    # ngrok's API listens on the container's loopback, which the published
+    # port can't reach, so rehearse.sh never learns the public URL. ngrok 3
+    # has no --web-addr flag, so pass the image's config back in.
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - 'if [ -n "$$NGROK_DOMAIN" ]; then exec ngrok http yap:80 --url "$$NGROK_DOMAIN" --log stdout; else exec ngrok http yap:80 --log stdout; fi'
+      - 'if [ -n "$$NGROK_DOMAIN" ]; then exec ngrok http yap:80 --config /var/lib/ngrok/ngrok.yml --url "$$NGROK_DOMAIN" --log stdout; else exec ngrok http yap:80 --config /var/lib/ngrok/ngrok.yml --log stdout; fi'
     ports:
       - "127.0.0.1:${REHEARSAL_NGROK_API_PORT:-4040}:4040"

@@ -502,6 +502,19 @@ describe('rehearse.sh and docker-compose.yml', function () {
         expect(proc_close($process))->toBe(0)->and($out)->toBe($expected);
     })->with([['google', 'g|unset'], ['bmlt_geo', 'unset|b']]);
 
+    test('ngrok loads the image\'s config, so its API listens where the published port reaches it', function () {
+        $compose = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/docker-compose.yml');
+        expect(preg_match('/^  ngrok:\n(.*?)(?=^  \S|\z)/ms', $compose, $service))->toBe(1);
+        preg_match_all('/exec ngrok [^;]*/', $service[1], $commands);
+
+        // With the image's entrypoint replaced, every ngrok command must pass
+        // the config that sets web_addr 0.0.0.0:4040 (ngrok 3 has no flag for it).
+        expect($commands[0])->not->toBeEmpty();
+        foreach ($commands[0] as $command) {
+            expect($command)->toContain('--config /var/lib/ngrok/ngrok.yml');
+        }
+    });
+
     test('--down stubs every variable docker-compose.yml requires, so it works in a fresh shell', function () {
         $root = __DIR__ . '/../../../../docker/rehearsal';
         preg_match_all('/\$\{([A-Z_]+):\?/', file_get_contents("{$root}/docker-compose.yml"), $required);
