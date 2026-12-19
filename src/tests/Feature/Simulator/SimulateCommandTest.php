@@ -124,6 +124,19 @@ test('helpline volunteer answers and joins the caller', function () {
         ->and($created[0]['data']['To'])->toBe('+15555551234');
 });
 
+test('a seeded volunteer is on shift in the last minute of the UTC day', function () {
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-18 23:59:30', 'UTC'));
+
+    $this->artisan('yap:simulate', [
+        'scenarios' => ['helpline-volunteer'],
+        '--service-body' => '1006',
+        '--volunteer' => '+15555551234',
+        '--seed' => true,
+    ])
+        ->expectsOutputToContain('PASS helpline-volunteer')
+        ->assertSuccessful();
+});
+
 test('helpline volunteer no-answer falls through to voicemail', function () {
     $this->artisan('yap:simulate', [
         'scenarios' => ['helpline-volunteer'],
