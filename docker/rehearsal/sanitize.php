@@ -111,6 +111,25 @@ function yapRehearsalMarkSanitized(string $installFile): void
     }
 }
 
+/**
+ * Turn BMLT sign-in back on in an upgraded copy, once it holds nothing real:
+ * write-config.php turned it off with this exact line (and the test pins
+ * that the two match). A config.php without the line is left as it is.
+ */
+function yapRehearsalUnlockBmltLogin(string $configFile): bool
+{
+    $lock = 'static $bmlt_auth = false; // yap-rehearsal: off until sanitize.php has cleared the copy';
+    $config = is_file($configFile) ? (string) file_get_contents($configFile) : '';
+    if (!str_contains($config, $lock . "\n")) {
+        return false;
+    }
+    if (file_put_contents($configFile, str_replace($lock . "\n", '', $config)) === false) {
+        throw new RuntimeException("Could not write {$configFile}");
+    }
+
+    return true;
+}
+
 // Run as the command, not when a test includes the file.
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__FILE__)) {
     $env = fn (string $name, string $default = ''): string => (string) (getenv($name) ?: $default);
@@ -129,5 +148,9 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpa
         @chown($installFile, 'www-data');
         @chgrp($installFile, 'www-data');
         echo "rehearsal: the upgraded copy holds no real contacts, and no real account can sign in\n";
+        // Only now: until here a BMLT account could have read what was cleared.
+        if (yapRehearsalUnlockBmltLogin($env('YAP_REHEARSAL_CONFIG', '/var/www/html/config.php'))) {
+            echo "rehearsal: BMLT sign-in is back on\n";
+        }
     }
 }

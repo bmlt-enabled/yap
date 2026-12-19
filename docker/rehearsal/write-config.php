@@ -111,6 +111,13 @@ const YAP_REHEARSAL_CONFIG_KEPT = [
     'webchat_no_volunteers_message', 'webchat_volunteer_sms_prefix', 'webchat_rate_limit',
 ];
 
+// An upgraded copy holds the real install's volunteers, call records and
+// contacts until sanitize.php clears them, and BMLT sign-in would let any
+// account on the rehearsal's root server in (its service body IDs can match
+// the real ones). So BMLT sign-in is off until then: sanitize.php deletes
+// this exact line once the copy holds nothing real.
+const YAP_REHEARSAL_BMLT_LOGIN_LOCK = 'static $bmlt_auth = false; // yap-rehearsal: off until sanitize.php has cleared the copy';
+
 // Included for its lists (by the tests): stop here.
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== realpath(__FILE__)) {
     return;
@@ -198,6 +205,11 @@ foreach ($defaults as $env => $name) {
 $lines = ['<?php', '// Written by docker/rehearsal/write-config.php for a yap:rehearse staging install.'];
 foreach ($settings as $name => $value) {
     $lines[] = sprintf('static $%s = %s;', $name, var_export($value, true));
+}
+if ($existing !== null) {
+    // bmlt_auth is in the reset list, so the old install's line is gone.
+    $lines[] = YAP_REHEARSAL_BMLT_LOGIN_LOCK;
+    fwrite(STDERR, "rehearsal: BMLT sign-in is off until the copy is cleared\n");
 }
 if (file_put_contents($target, implode("\n", $lines) . "\n") === false) {
     fwrite(STDERR, "rehearsal: could not write {$target}\n");

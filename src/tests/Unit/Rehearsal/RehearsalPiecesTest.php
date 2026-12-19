@@ -62,6 +62,7 @@ describe('RehearsalConfig', function () {
         'US format' => '+15550000100,(919) 555-0100',
         'dashes' => '+15550000100, 919-555-0100',
         'space instead of a comma' => '+15550000100,+19195550199 +19195550100',
+        'no digits at all' => '+15550000100,the main helpline',
     ]);
 
     test('the SMS search by place name follows REHEARSAL_CITY unless set on its own', function () {

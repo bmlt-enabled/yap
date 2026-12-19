@@ -46,6 +46,9 @@ class RehearseCommand extends Command
 
     protected $description = 'Rehearse a release on real Twilio against a staging install (opt-in; see the rehearsal docs)';
 
+    /** Why a report written before the run ended is not a pass. */
+    private const UNFINISHED = 'This report was written while the run was in progress, and the run stopped before it could write the final one (Ctrl-C, a cancelled job or a timeout). Rows after the last one shown never ran.';
+
     public function handle(): int
     {
         if ($this->option('list')) {
@@ -106,11 +109,27 @@ class RehearseCommand extends Command
             $rehearsal->notes[] = $note;
         }
 
+        $context = fn (bool $finished) => array_filter([
+            'Release' => $this->option('release') ?: null,
+            'Staging' => parse_url($config->baseUrl, PHP_URL_HOST),
+            'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
+            'Finished' => $finished ? Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC' : null,
+        ]);
+        // A report as the run goes, replaced by the final one: a run stopped
+        // by Ctrl-C or a job timeout still leaves one, which says the run
+        // didn't finish and is not a pass.
+        $interim = function (array $results) use ($rehearsal, $redactor, $reportDir, $context): void {
+            $results[] = new ScenarioResult('unfinished', 'The run did not finish', ScenarioResult::FAIL, new Outcome(), self::UNFINISHED);
+            $this->writeReport(new Report($results, $redactor, 'yap release rehearsal', $context(false), $rehearsal->notes), $reportDir, $rehearsal->attachments, $redactor, final: false);
+        };
+
         $results = [];
         try {
             $this->prepare($rehearsal, $snapshot, $say);
+            $interim($results);
             foreach ($names as $name) {
                 $results[] = $this->runScenario($rehearsal, $name, !$this->option('no-retry'), $say);
+                $interim($results);
             }
         } catch (Throwable $e) {
             $this->error($redactor->redact('Rehearsal stopped: ' . $e->getMessage()));
@@ -134,12 +153,7 @@ class RehearseCommand extends Command
             }
         }
 
-        $report = new Report($results, $redactor, 'yap release rehearsal', array_filter([
-            'Release' => $this->option('release') ?: null,
-            'Staging' => parse_url($config->baseUrl, PHP_URL_HOST),
-            'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
-            'Finished' => Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC',
-        ]), $rehearsal->notes);
+        $report = new Report($results, $redactor, 'yap release rehearsal', $context(true), $rehearsal->notes);
         $this->writeReport($report, $reportDir, $rehearsal->attachments, $redactor);
 
         return $report->passed() ? self::SUCCESS : self::FAILURE;
@@ -322,9 +336,13 @@ class RehearseCommand extends Command
     }
 
     /** @param array<string, string> $attachments file name => contents */
-    private function writeReport(Report $report, string $dir, array $attachments, Redactor $redactor): void
+    /** @param bool $final false for the report written as the run goes, which the final one replaces */
+    private function writeReport(Report $report, string $dir, array $attachments, Redactor $redactor, bool $final = true): void
     {
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            if (!$final) {
+                return;
+            }
             $this->error("Cannot create {$dir}; printing the report instead.");
             $this->line($report->markdown());
 
@@ -334,6 +352,9 @@ class RehearseCommand extends Command
         file_put_contents("{$dir}/rehearsal-junit.xml", $report->junit());
         foreach ($attachments as $name => $contents) {
             file_put_contents("{$dir}/" . basename($name), $redactor->redact($contents));
+        }
+        if (!$final) {
+            return;
         }
         $this->info("Report: {$dir}/rehearsal-report.md");
 

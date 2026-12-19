@@ -1029,6 +1029,38 @@ test('the reserved ngrok host is masked in the report, its Staging line included
     }
 });
 
+test('the report is written as the run goes, so a run stopped partway leaves one that is not a pass', function () {
+    $summary = tempnam(sys_get_temp_dir(), 'summary');
+    putenv("GITHUB_STEP_SUMMARY={$summary}");
+    $reportFile = $this->reportDir . '/rehearsal-report.md';
+    $during = null;
+    try {
+        fakeStaging();
+        config(['rehearsal.playwright_package' => sys_get_temp_dir()]);
+        // While the row runs: what a run killed now would leave behind.
+        \Illuminate\Support\Facades\Process::fake(function (\Illuminate\Process\PendingProcess $process) use ($reportFile, &$during) {
+            $during = file_get_contents($reportFile);
+            file_put_contents($process->environment['PLAYWRIGHT_JUNIT_OUTPUT_FILE'], R_JUNIT_PASS);
+
+            return \Illuminate\Support\Facades\Process::result(exitCode: 0);
+        });
+
+        expect(runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]))->toBe(0);
+
+        expect($during)->toContain('The run did not finish')
+            ->toContain('❌ not a pass')
+            ->not->toContain('**Finished:**')
+            ->and(rehearsalReport())->not->toContain('The run did not finish')
+            ->toContain('**Finished:**')
+            ->toContain('✅ pass')
+            // Only the final report goes to the job summary.
+            ->and(substr_count(file_get_contents($summary), '# yap release rehearsal'))->toBe(1);
+    } finally {
+        putenv('GITHUB_STEP_SUMMARY');
+        unlink($summary);
+    }
+});
+
 test('admin-ui: a failed browser test fails the row, the verdict and the exit code together', function () {
     fakeStaging();
     fakePlaywright('<testsuites><testsuite><testcase name="the admin signs in"/><testcase name="System Health renders"><failure message="Timed out waiting for System Health heading, admin-password typed">stack</failure></testcase></testsuite></testsuites>', 1);
