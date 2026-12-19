@@ -15,7 +15,6 @@ use App\Services\SettingsService;
  */
 const SETTINGS_KNOWN_UNTESTED = [
     // Settings that are not overridable per call, read at boot or by the admin UI.
-    'bmlt_auth' => 'decides whether admin logins are checked against BMLT',
     'service_body_config_id' => 'an alternative to service_body_id for picking a call\'s configuration',
     // The experimental web widgets, off by default.
     'twilio_api_key' => 'WebRTC widget credential',
