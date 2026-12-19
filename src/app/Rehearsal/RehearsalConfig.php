@@ -2,6 +2,8 @@
 
 namespace App\Rehearsal;
 
+use App\Constants\GeocodingProvider;
+
 /**
  * Everything yap:rehearse needs, read from the environment (REHEARSAL_*), so
  * no number, SID or token ever has to be written down in the repository.
@@ -53,6 +55,9 @@ class RehearsalConfig
         public string $voicemailEmail = 'voicemail@rehearsal.invalid',
         public int $callTimeLimit = 240,
         public int $cueTimeout = 45,
+        /** What staging should geocode with: a GeocodingProvider constant. */
+        public string $geocodingProvider = GeocodingProvider::DEFAULT,
+        public string $bmltGeoApiKey = '',
         /** Other secrets the staging install is given (Google Maps key, ngrok token, the BMLT login), only ever masked. */
         public array $otherSecrets = [],
         /** The reserved ngrok host (NGROK_DOMAIN, a secret in CI), only ever masked. */
@@ -63,7 +68,7 @@ class RehearsalConfig
     /** The secrets each redactor masks, by variable. */
     public const MASKED_SECRETS = [
         'REHEARSAL_TWILIO_AUTH_TOKEN', 'REHEARSAL_ROBOT_TOKEN', 'REHEARSAL_ADMIN_PASSWORD', 'REHEARSAL_GOOGLE_MAPS_API_KEY',
-        'NGROK_AUTHTOKEN', 'REHEARSAL_BMLT_USERNAME', 'REHEARSAL_BMLT_PASSWORD',
+        'REHEARSAL_BMLT_GEO_API_KEY', 'NGROK_AUTHTOKEN', 'REHEARSAL_BMLT_USERNAME', 'REHEARSAL_BMLT_PASSWORD',
     ];
 
     /** The shortest secret the redactors mask: a shorter one would also mask ordinary words. */
@@ -127,6 +132,8 @@ class RehearsalConfig
             voicemailEmail: $env('REHEARSAL_VOICEMAIL_EMAIL', 'voicemail@rehearsal.invalid'),
             callTimeLimit: (int) $env('REHEARSAL_CALL_TIME_LIMIT', '240'),
             cueTimeout: (int) $env('REHEARSAL_CUE_TIMEOUT', '45'),
+            geocodingProvider: strtolower($env('REHEARSAL_GEOCODING_PROVIDER', GeocodingProvider::DEFAULT)),
+            bmltGeoApiKey: $env('REHEARSAL_BMLT_GEO_API_KEY'),
             otherSecrets: array_values(array_filter([
                 $env('REHEARSAL_GOOGLE_MAPS_API_KEY'),
                 $env('NGROK_AUTHTOKEN'),
@@ -227,8 +234,20 @@ class RehearsalConfig
         if ($this->baseUrl !== '' && !str_starts_with($this->baseUrl, 'https://')) {
             $problems[] = 'REHEARSAL_BASE_URL must be the public https:// URL Twilio reaches the staging install on (the ngrok URL).';
         }
+        if (!GeocodingProvider::isKnown($this->geocodingProvider)) {
+            $problems[] = sprintf('REHEARSAL_GEOCODING_PROVIDER must be %s or %s.', GeocodingProvider::GOOGLE, GeocodingProvider::BMLT_GEO);
+        } elseif ($this->geocodingProvider === GeocodingProvider::BMLT_GEO && $this->bmltGeoApiKey === '') {
+            $problems[] = 'REHEARSAL_BMLT_GEO_API_KEY is not set, and REHEARSAL_GEOCODING_PROVIDER is bmlt_geo.';
+        }
 
         return $problems;
+    }
+
+    /** The geocoding provider for the report, and what a pinned location keeps from it. */
+    public function geocodingSummary(): string
+    {
+        return GeocodingProvider::label($this->geocodingProvider)
+            . ($this->locationOverrides() === [] ? '' : ', except zip code searches and time zones, which REHEARSAL_PIN_LATITUDE/LONGITUDE pin: those never reached it');
     }
 
     /**

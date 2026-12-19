@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Constants\GeocodingProvider;
 use App\Rehearsal\Mailpit;
 use App\Rehearsal\NumberGuard;
 use App\Rehearsal\Outcome;
@@ -41,6 +42,7 @@ class RehearseCommand extends Command
         {--snapshot= : Where to keep the numbers\' original configuration (default: a file in the system temp dir)}
         {--release= : The release being rehearsed, for the report}
         {--no-retry : Do not retry a failed scenario}
+        {--geocoding-rows : Run only the rows that geocode, to rehearse another geocoding provider (with any scenarios given)}
         {--no-admin-ui : Leave out the admin-ui row (the Playwright spec in a browser)}
         {--restore-numbers= : Restore the numbers from a snapshot file left by a crashed run, and exit}';
 
@@ -60,7 +62,10 @@ class RehearseCommand extends Command
         $say = fn (string $line) => $this->line($redactor->redact($line));
 
         try {
-            $names = RehearsalRegistry::resolve((array) $this->argument('scenarios'));
+            $names = RehearsalRegistry::resolve([
+                ...(array) $this->argument('scenarios'),
+                ...($this->option('geocoding-rows') ? RehearsalRegistry::geocodingScenarios() : []),
+            ]);
             if ($this->option('no-admin-ui')) {
                 $names = array_values(array_diff($names, [AdminUiRehearsal::NAME]));
             }
@@ -102,7 +107,10 @@ class RehearseCommand extends Command
 
         $reportDir = (string) ($this->option('report-dir') ?: (getenv('REHEARSAL_REPORT_DIR') ?: sys_get_temp_dir() . '/yap-rehearsal-' . date('Ymd-His')));
         $snapshot = (string) ($this->option('snapshot') ?: sys_get_temp_dir() . '/yap-rehearsal-number-snapshot.json');
-        $say("Rehearsing on real Twilio against {$config->baseUrl}");
+        // In the title too, so the heading and the JUnit suite name it: a
+        // rehearsal on Google and one on BMLT Geo must not be confused.
+        $title = 'yap release rehearsal, geocoding with ' . GeocodingProvider::label($config->geocodingProvider);
+        $say("Rehearsing on real Twilio against {$config->baseUrl}, geocoding with {$config->geocodingSummary()}");
         foreach (RehearsalConfig::unmaskedSecrets() as $name) {
             $note = sprintf('%s is shorter than %d characters, so the report does not mask it.', $name, RehearsalConfig::SHORTEST_MASKED);
             $this->warn($note);
@@ -111,6 +119,7 @@ class RehearseCommand extends Command
 
         $context = fn (bool $finished) => array_filter([
             'Release' => $this->option('release') ?: null,
+            'Geocoding' => $config->geocodingSummary(),
             'Staging' => parse_url($config->baseUrl, PHP_URL_HOST),
             'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
             'Finished' => $finished ? Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC' : null,
@@ -118,9 +127,9 @@ class RehearseCommand extends Command
         // A report as the run goes, replaced by the final one: a run stopped
         // by Ctrl-C or a job timeout still leaves one, which says the run
         // didn't finish and is not a pass.
-        $interim = function (array $results) use ($rehearsal, $redactor, $reportDir, $context): void {
+        $interim = function (array $results) use ($rehearsal, $redactor, $reportDir, $context, $title): void {
             $results[] = new ScenarioResult('unfinished', 'The run did not finish', ScenarioResult::FAIL, new Outcome(), self::UNFINISHED);
-            $this->writeReport(new Report($results, $redactor, 'yap release rehearsal', $context(false), $rehearsal->notes), $reportDir, $rehearsal->attachments, $redactor, final: false);
+            $this->writeReport(new Report($results, $redactor, $title, $context(false), $rehearsal->notes), $reportDir, $rehearsal->attachments, $redactor, final: false);
         };
 
         $results = [];
@@ -153,7 +162,7 @@ class RehearseCommand extends Command
             }
         }
 
-        $report = new Report($results, $redactor, 'yap release rehearsal', $context(true), $rehearsal->notes);
+        $report = new Report($results, $redactor, $title, $context(true), $rehearsal->notes);
         $this->writeReport($report, $reportDir, $rehearsal->attachments, $redactor);
 
         return $report->passed() ? self::SUCCESS : self::FAILURE;
@@ -216,6 +225,19 @@ class RehearseCommand extends Command
         if (($install['mode'] ?? '') === 'upgrade' && empty($install['sanitized'])) {
             throw new RehearsalFailed('The staging install is an upgraded copy of a real install whose contacts and credentials were not cleared (docker/rehearsal/sanitize.php). Refusing to point any number at it.');
         }
+
+        // Ask the install, not the setting: a release without BMLT Geo would
+        // ignore it, use Google, and pass as a rehearsal of BMLT Geo.
+        $provider = $rehearsal->admin->geocodingProvider();
+        if (($provider ?? GeocodingProvider::DEFAULT) !== $rehearsal->config->geocodingProvider) {
+            throw new RehearsalFailed(sprintf(
+                'The staging install geocodes with %s, not %s (REHEARSAL_GEOCODING_PROVIDER).%s',
+                GeocodingProvider::label($provider ?? GeocodingProvider::DEFAULT),
+                GeocodingProvider::label($rehearsal->config->geocodingProvider),
+                $provider === null ? ' This release has no geocoding_provider setting; 5.0.0-beta8 is the first that does.' : '',
+            ));
+        }
+        $say('✓ the staging install geocodes with ' . GeocodingProvider::label($rehearsal->config->geocodingProvider));
 
         $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot, $rehearsal->config->protectedNumbers);
         $say('✓ recorded the configuration of the helpline, caller and both volunteer numbers');

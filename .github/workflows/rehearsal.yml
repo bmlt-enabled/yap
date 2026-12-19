@@ -21,9 +21,14 @@ on:
         description: 'Release to rehearse: a tag (5.0.0-beta7) or a zip URL'
         required: true
       scenarios:
-        description: 'Scenarios or checklist rows, space separated (empty: all of them). See yap:rehearse --list.'
+        description: 'Scenarios or checklist rows, space separated (empty: all of them), or --geocoding-rows. See yap:rehearse --list.'
         required: false
         default: ''
+      geocoding_provider:
+        description: 'What staging geocodes with'
+        type: choice
+        options: [google, bmlt_geo]
+        default: google
       admin_ui:
         description: 'Also check the admin UI in a browser (Playwright)'
         type: boolean
@@ -82,7 +87,9 @@ jobs:
           REHEARSAL_VOLUNTEER_MALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_MALE_NUMBER }}
           REHEARSAL_VOLUNTEER_FEMALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_FEMALE_NUMBER }}
           REHEARSAL_PROTECTED_NUMBERS: ${{ secrets.REHEARSAL_PROTECTED_NUMBERS }}
+          REHEARSAL_GEOCODING_PROVIDER: ${{ inputs.geocoding_provider }}
           REHEARSAL_GOOGLE_MAPS_API_KEY: ${{ secrets.REHEARSAL_GOOGLE_MAPS_API_KEY }}
+          REHEARSAL_BMLT_GEO_API_KEY: ${{ secrets.REHEARSAL_BMLT_GEO_API_KEY }}
           REHEARSAL_BMLT_USERNAME: ${{ secrets.REHEARSAL_BMLT_USERNAME }}
           REHEARSAL_BMLT_PASSWORD: ${{ secrets.REHEARSAL_BMLT_PASSWORD }}
           NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}

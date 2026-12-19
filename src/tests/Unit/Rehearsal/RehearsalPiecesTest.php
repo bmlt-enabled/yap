@@ -106,6 +106,42 @@ describe('RehearsalConfig', function () {
             ->and($config->serviceBodyId)->toBe(1006);
     });
 
+    test('geocodes with Google Maps unless BMLT Geo is chosen, which needs its own key and no Google key', function () {
+        $read = function (array $env): RehearsalConfig {
+            foreach ($env as $name => $value) {
+                putenv("{$name}={$value}");
+            }
+            try {
+                return RehearsalConfig::fromEnvironment();
+            } finally {
+                array_map(fn (string $name) => putenv($name), array_keys($env));
+            }
+        };
+        $geocoding = fn (RehearsalConfig $config) => array_values(array_filter($config->problems(), fn (string $p) => str_contains($p, 'GEO')));
+
+        $default = $read([]);
+        expect($default->geocodingProvider)->toBe('google')
+            ->and($geocoding($default))->toBe([])
+            ->and($default->geocodingSummary())->toBe('Google Maps');
+
+        $bmltGeo = $read(['REHEARSAL_GEOCODING_PROVIDER' => ' BMLT_GEO ', 'REHEARSAL_BMLT_GEO_API_KEY' => 'geo_rehearsal_key']);
+        expect($bmltGeo->geocodingProvider)->toBe('bmlt_geo')
+            ->and($geocoding($bmltGeo))->toBe([])
+            ->and($bmltGeo->geocodingSummary())->toBe('BMLT Geo');
+
+        expect($geocoding($read(['REHEARSAL_GEOCODING_PROVIDER' => 'bmlt_geo'])))
+            ->toBe(['REHEARSAL_BMLT_GEO_API_KEY is not set, and REHEARSAL_GEOCODING_PROVIDER is bmlt_geo.'])
+            ->and($geocoding($read(['REHEARSAL_GEOCODING_PROVIDER' => 'bing'])))
+            ->toBe(['REHEARSAL_GEOCODING_PROVIDER must be google or bmlt_geo.']);
+    });
+
+    test('the geocoding summary says when a pinned location keeps lookups from the provider', function () {
+        $config = rehearsalConfig(['geocodingProvider' => 'bmlt_geo', 'pinLatitude' => '42.9', 'pinLongitude' => '-77.0']);
+
+        expect($config->geocodingSummary())->toStartWith('BMLT Geo, except zip code searches and time zones')
+            ->toContain('never reached it');
+    });
+
     test('pins the location only when coordinates are given', function () {
         expect(rehearsalConfig()->locationOverrides())->toBe([])
             ->and(rehearsalConfig(['pinLatitude' => '42.8', 'pinLongitude' => '-76.9'])->locationOverrides())
@@ -173,6 +209,17 @@ describe('Redactor', function () {
             ->toBe('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=[secret] failed; ngrok [secret]');
     });
 
+    test('masks the BMLT Geo key read from the environment', function () {
+        putenv('REHEARSAL_BMLT_GEO_API_KEY=geo_rehearsal_key');
+        try {
+            $redactor = new Redactor(RehearsalConfig::fromEnvironment());
+        } finally {
+            putenv('REHEARSAL_BMLT_GEO_API_KEY');
+        }
+
+        expect($redactor->redact('Authorization: Bearer geo_rehearsal_key'))->toBe('Authorization: Bearer [secret]');
+    });
+
     test('masks the reserved ngrok host, and leaves a secret too short to mask', function () {
         $config = new RehearsalConfig(bmltPassword: 'abc12', stagingHost: 'rehearsal.ngrok.app');
 
@@ -183,9 +230,11 @@ describe('Redactor', function () {
     test('names each secret set but too short to mask', function () {
         putenv('REHEARSAL_BMLT_PASSWORD=abc12');
         putenv('REHEARSAL_ADMIN_PASSWORD=long-enough');
+        putenv('REHEARSAL_BMLT_GEO_API_KEY=geo_1');
         try {
-            expect(RehearsalConfig::unmaskedSecrets())->toBe(['REHEARSAL_BMLT_PASSWORD']);
+            expect(RehearsalConfig::unmaskedSecrets())->toBe(['REHEARSAL_BMLT_GEO_API_KEY', 'REHEARSAL_BMLT_PASSWORD']);
         } finally {
+            putenv('REHEARSAL_BMLT_GEO_API_KEY');
             putenv('REHEARSAL_BMLT_PASSWORD');
             putenv('REHEARSAL_ADMIN_PASSWORD');
         }
@@ -321,6 +370,13 @@ describe('RehearsalRegistry', function () {
             'caller-hangup-before-accept', 'dialback', 'voicemail-notifications'] as $twin) {
             expect($simulated)->toContain($twin);
         }
+    });
+
+    test('the geocoding rows are every scenario needed for those rows to pass in full', function () {
+        expect(RehearsalRegistry::resolve(RehearsalRegistry::geocodingScenarios()))->toBe([
+            'meeting-search', 'voice-location-search', 'sms-meeting-search', 'voicemail-notifications',
+            'admin-voicemail', 'admin-reports', 'system-health',
+        ]);
     });
 
     test('resolves rows and scenarios to scenarios in run order', function () {

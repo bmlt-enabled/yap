@@ -2,6 +2,7 @@
 
 namespace App\Rehearsal;
 
+use App\Constants\GeocodingProvider;
 use App\Simulator\Scenarios\ScenarioSeeder;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -105,6 +106,22 @@ class YapAdmin
         $this->expectOk($response, 'reading call detail records');
 
         return array_values((array) $response->json('data', []));
+    }
+
+    /**
+     * The geocoding provider the install uses, or null when the release has no
+     * such setting (before 5.0.0-beta8) and so always uses Google Maps.
+     */
+    public function geocodingProvider(): ?string
+    {
+        $settings = (array) $this->expectOk($this->get('/api/v1/settings'), 'reading the settings')->json('settings', []);
+        foreach ($settings as $setting) {
+            if (($setting['key'] ?? null) === 'geocoding_provider') {
+                return strtolower(trim((string) $setting['value'])) ?: GeocodingProvider::DEFAULT;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<array<string, mixed>> */

@@ -323,6 +323,35 @@ describe('the rehearsal robot', function () {
     })->throws(RehearsalFailed::class, 'HTTP 502');
 });
 
+/**
+ * Run write-config.php on an old install's config.php.
+ *
+ * @param list<string> $old the old file's lines
+ * @param array<string, string> $env
+ * @return array{0: array<string, mixed>, 1: list<string>, 2: string} the settings written, the reset list, the log
+ */
+function rehearsalUpgradeConfig(array $old, array $env): array
+{
+    $dir = sys_get_temp_dir() . '/rehearsal-config-' . uniqid();
+    mkdir($dir);
+    file_put_contents("{$dir}/old.php", implode("\n", ['<?php', ...$old]));
+    $env += ['PATH' => getenv('PATH'), 'YAP_REHEARSAL_CONFIG_RESET_FILE' => "{$dir}/reset.json"];
+
+    $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, $env);
+    $log = stream_get_contents($pipes[2]);
+    proc_close($process);
+    $reset = json_decode((string) file_get_contents("{$dir}/reset.json"), true);
+    $written = (static function (string $file) {
+        include $file;
+
+        return get_defined_vars();
+    })("{$dir}/config.php");
+    array_map('unlink', glob("{$dir}/*"));
+    rmdir($dir);
+
+    return [$written, $reset, $log];
+}
+
 describe('write-config.php', function () {
     test('classifies every yap setting: forced, dropped, reset or kept', function () {
         require_once __DIR__ . '/../../../../docker/rehearsal/write-config.php';
@@ -333,6 +362,7 @@ describe('write-config.php', function () {
             'dropped' => YAP_REHEARSAL_CONFIG_DROPPED,
             'reset' => YAP_REHEARSAL_CONFIG_RESET,
             'kept' => YAP_REHEARSAL_CONFIG_KEPT,
+            'geocoding' => YAP_REHEARSAL_CONFIG_GEOCODING,
             // From the rehearsal's environment, or kept from the old install.
             'defaults' => array_values(array_diff(YAP_REHEARSAL_CONFIG_DEFAULTS, YAP_REHEARSAL_CONFIG_DROPPED)),
         ];
@@ -353,10 +383,7 @@ describe('write-config.php', function () {
     });
 
     test('an upgraded copy keeps its settings but not what dials, texts or logs in somewhere real', function () {
-        $dir = sys_get_temp_dir() . '/rehearsal-config-' . uniqid();
-        mkdir($dir);
-        file_put_contents("{$dir}/old.php", implode("\n", [
-            '<?php',
+        [$written, $reset, $log] = rehearsalUpgradeConfig([
             'static $title = "Old helpline";',
             'static $bmlt_root_server = "https://production.example/main_server";',
             'static $bmlt_username = "prod-user";',
@@ -373,21 +400,7 @@ describe('write-config.php', function () {
             'static $bmlt_auth = false;',
             'static $webchat_enabled = true;',
             'static $google_maps_api_key = "production-key";',
-        ]));
-        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key', 'PATH' => getenv('PATH'),
-            'YAP_REHEARSAL_CONFIG_RESET_FILE' => "{$dir}/reset.json"];
-
-        $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, $env);
-        $log = stream_get_contents($pipes[2]);
-        proc_close($process);
-        $reset = json_decode((string) file_get_contents("{$dir}/reset.json"), true);
-        $written = (static function (string $file) {
-            include $file;
-
-            return get_defined_vars();
-        })("{$dir}/config.php");
-        array_map('unlink', glob("{$dir}/*"));
-        rmdir($dir);
+        ], ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key']);
 
         expect($written)->toMatchArray([
             'title' => 'Old helpline',
@@ -404,6 +417,30 @@ describe('write-config.php', function () {
             ->and($log)->toContain("rehearsal: reset language_selections to yap's default")
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
+
+    test('an upgraded copy geocodes with the rehearsal\'s provider and key, never the old install\'s BMLT Geo key', function () {
+        $old = [
+            'static $geocoding_provider = "bmlt_geo";',
+            'static $bmlt_geo_api_key = "geo_production";',
+            'static $bmlt_geo_url = "https://geo.production.example";',
+            'static $google_maps_api_key = "production-google";',
+        ];
+        $geocoding = fn (array $written) => array_intersect_key($written, array_flip(['geocoding_provider', 'bmlt_geo_api_key', 'bmlt_geo_url', 'google_maps_api_key']));
+
+        // BMLT Geo: its key, and no Google key at all, not even the old one.
+        [$bmltGeo, , $log] = rehearsalUpgradeConfig($old, ['YAP_SETTING_GEOCODING_PROVIDER' => 'bmlt_geo', 'BMLT_GEO_API_KEY' => 'geo_rehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-google']);
+        expect($geocoding($bmltGeo))->toEqual(['geocoding_provider' => 'bmlt_geo', 'bmlt_geo_api_key' => 'geo_rehearsal'])
+            ->and($log)->toContain('dropped bmlt_geo_api_key from the old config.php')
+            ->not->toContain('geo_production')->not->toContain('geo_rehearsal');
+
+        // Google: yap's default, whatever the old install chose, and no BMLT Geo key even when one is given.
+        [$google] = rehearsalUpgradeConfig($old, ['YAP_SETTING_GEOCODING_PROVIDER' => 'google', 'BMLT_GEO_API_KEY' => 'geo_rehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-google']);
+        expect($geocoding($google))->toBe(['google_maps_api_key' => 'rehearsal-google']);
+
+        // Google without a rehearsal key: the old install's Google key is kept, its BMLT Geo key still isn't.
+        [$keyless] = rehearsalUpgradeConfig($old, ['YAP_SETTING_GEOCODING_PROVIDER' => 'google', 'BMLT_GEO_API_KEY' => '', 'GOOGLE_MAPS_API_KEY' => '']);
+        expect($geocoding($keyless))->toBe(['google_maps_api_key' => 'production-google']);
+    });
 });
 
 describe('rehearse.sh and docker-compose.yml', function () {
@@ -415,15 +452,55 @@ describe('rehearse.sh and docker-compose.yml', function () {
             'PATH' => getenv('PATH'),
             'REHEARSAL_HELPLINE_NUMBER' => '+15550000001',
             'REHEARSAL_TWILIO_AUTH_TOKEN' => 'auth-token-abcdef',
+            'REHEARSAL_BMLT_GEO_API_KEY' => 'geo_rehearsal_key',
             'NGROK_DOMAIN' => 'https://rehearsal.ngrok.app',
         ]);
-        fwrite($pipes[0], "GET /index.php?Called=%2B15550000001&Caller=%2B19195550123&caller_number=%2b447700900123 token auth-token-abcdef host rehearsal.ngrok.app\n");
+        fwrite($pipes[0], "GET /index.php?Called=%2B15550000001&Caller=%2B19195550123&caller_number=%2b447700900123 token auth-token-abcdef key geo_rehearsal_key host rehearsal.ngrok.app\n");
         fclose($pipes[0]);
         $out = stream_get_contents($pipes[1]);
         $err = stream_get_contents($pipes[2]);
         expect(proc_close($process))->toBe(0, $err)
-            ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret] host [staging host]\n");
+            ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret] key [secret] host [staging host]\n");
     });
+
+    test('both redactors mask the same secrets', function () {
+        $script = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/rehearse.sh');
+        expect(preg_match('/for my \$var \(qw\((REHEARSAL_TWILIO_ACCOUNT_SID[^)]*)\)/', $script, $list))->toBe(1);
+
+        // rehearse.sh masks the account SID as a secret, the PHP redactor by its own label.
+        expect(array_values(array_diff(preg_split('/\s+/', $list[1]), ['REHEARSAL_TWILIO_ACCOUNT_SID'])))
+            ->toEqualCanonicalizing(App\Rehearsal\RehearsalConfig::MASKED_SECRETS);
+    });
+
+    test('rehearse.sh refuses an unknown geocoding provider, and BMLT Geo without its key, before it starts anything', function (string $provider, string $key, string $message) {
+        $process = proc_open(['bash', __DIR__ . '/../../../../docker/rehearsal/rehearse.sh', '--release', 'none'], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, [
+            'PATH' => getenv('PATH'), 'HOME' => '/nonexistent', 'REHEARSAL_ENV_FILE' => '/dev/null',
+            'REHEARSAL_TWILIO_ACCOUNT_SID' => 'fake', 'REHEARSAL_TWILIO_AUTH_TOKEN' => 'fake',
+            // Missing on purpose: whatever else breaks, this run stops here.
+            'NGROK_AUTHTOKEN' => '',
+            'REHEARSAL_GEOCODING_PROVIDER' => $provider, 'REHEARSAL_BMLT_GEO_API_KEY' => $key,
+        ]);
+        $out = stream_get_contents($pipes[1]);
+
+        expect(proc_close($process))->toBe(2)->and($out)->toContain($message)->not->toContain('downloading');
+    })->with([
+        'unknown' => ['bing', '', 'REHEARSAL_GEOCODING_PROVIDER must be google or bmlt_geo'],
+        'BMLT Geo, any case, no key' => ['BMLT_Geo', '', 'Set NGROK_AUTHTOKEN REHEARSAL_BMLT_GEO_API_KEY (see'],
+        'BMLT Geo with its key' => ['bmlt_geo', 'geo_fake', 'Set NGROK_AUTHTOKEN (see'],
+        'Google needs no BMLT Geo key' => ['', '', 'Set NGROK_AUTHTOKEN (see'],
+    ]);
+
+    test('the staging container keeps only the selected provider\'s key in its environment', function (string $provider, string $expected) {
+        $entrypoint = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/entrypoint.sh');
+        expect(preg_match('/^case "\$\{YAP_SETTING_GEOCODING_PROVIDER.*?^esac\n/ms', $entrypoint, $case))->toBe(1);
+
+        $process = proc_open(['sh', '-c', $case[0] . 'printf "%s|%s" "${GOOGLE_MAPS_API_KEY-unset}" "${BMLT_GEO_API_KEY-unset}"'], [1 => ['pipe', 'w']], $pipes, null, [
+            'PATH' => getenv('PATH'), 'YAP_SETTING_GEOCODING_PROVIDER' => $provider, 'GOOGLE_MAPS_API_KEY' => 'g', 'BMLT_GEO_API_KEY' => 'b',
+        ]);
+        $out = stream_get_contents($pipes[1]);
+
+        expect(proc_close($process))->toBe(0)->and($out)->toBe($expected);
+    })->with([['google', 'g|unset'], ['bmlt_geo', 'unset|b']]);
 
     test('--down stubs every variable docker-compose.yml requires, so it works in a fresh shell', function () {
         $root = __DIR__ . '/../../../../docker/rehearsal';
@@ -464,6 +541,7 @@ describe('rehearse.sh and docker-compose.yml', function () {
             'REHEARSAL_BASE_URL', 'REHEARSAL_ADMIN_URL', 'REHEARSAL_ROBOT_URL', 'REHEARSAL_ROBOT_POLL_URL', 'REHEARSAL_MAILPIT_URL',
             'REHEARSAL_ROBOT_TOKEN', 'REHEARSAL_ADMIN_USERNAME', 'REHEARSAL_ADMIN_PASSWORD',
             'REHEARSAL_TWILIO_ACCOUNT_SID', 'REHEARSAL_TWILIO_AUTH_TOKEN', 'REHEARSAL_GOOGLE_MAPS_API_KEY',
+            'REHEARSAL_GEOCODING_PROVIDER', 'REHEARSAL_BMLT_GEO_API_KEY',
         ];
         $shared = array_values(array_intersect(array_unique([...$assigned[1], ...$interpolated[1]]), $read[1]));
 

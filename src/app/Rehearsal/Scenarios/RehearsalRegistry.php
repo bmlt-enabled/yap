@@ -34,6 +34,27 @@ class RehearsalRegistry
         'admin-ui' => ['Admin UI in a browser: sign-in, reports and System Health render', ['admin-ui']],
     ];
 
+    /**
+     * The rows to repeat for another geocoding provider (--geocoding-rows):
+     * meeting search by zip, spoken city and province; by text, including
+     * "talk <zip>", which finds the helpline that covers a location; and System
+     * Health, which tests the provider and its key. Whole rows, because one
+     * only partly run is not a pass: voicemail is here to give System Health's
+     * row the voicemail it plays.
+     */
+    public const GEOCODING_ROWS = ['meeting-search', 'sms-meeting-search', 'voicemail', 'admin-voicemail-reports-health'];
+
+    /**
+     * Every scenario of the geocoding rows. Not resolve()d by row id:
+     * "meeting-search" is also a scenario, which wins there.
+     *
+     * @return list<string>
+     */
+    public static function geocodingScenarios(): array
+    {
+        return array_merge(...array_map(fn (string $row) => self::ROWS[$row][1], self::GEOCODING_ROWS));
+    }
+
     /** @return array<string, RehearsalScenario> name => scenario, in run order */
     public static function all(): array
     {

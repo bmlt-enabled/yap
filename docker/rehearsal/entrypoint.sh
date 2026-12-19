@@ -18,6 +18,14 @@ DOCROOT=/var/www/html
 export YAP_REHEARSAL_ROBOT_DIR="${YAP_REHEARSAL_ROBOT_DIR:-/var/tmp/yap-rehearsal-robot}"
 mkdir -p "$YAP_REHEARSAL_ROBOT_DIR" && chown www-data:www-data "$YAP_REHEARSAL_ROBOT_DIR"
 
+# The install gets only the selected geocoding provider's key, so a rehearsal of
+# BMLT Geo also proves yap needs no Google key. yap reads both from its
+# environment too, where they win over config.php.
+case "${YAP_SETTING_GEOCODING_PROVIDER:-google}" in
+    bmlt_geo) unset GOOGLE_MAPS_API_KEY ;;
+    *) unset BMLT_GEO_API_KEY ;;
+esac
+
 # The container's MariaDB has no TLS; the Debian client insists on it unless told.
 mysql_cli() {
     mysql --skip-ssl --host="$MYSQL_HOSTNAME" --port="${MYSQL_PORT:-3306}" --user="$MYSQL_USERNAME" --password="$MYSQL_PASSWORD" "$@"

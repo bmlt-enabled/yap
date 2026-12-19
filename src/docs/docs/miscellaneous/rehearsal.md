@@ -102,9 +102,11 @@ Locally the snapshot is `docker/rehearsal/.work/number-snapshot.json` (set `REHE
 
 You need an [ngrok](https://ngrok.com) account (`NGROK_AUTHTOKEN`). A static domain (`NGROK_DOMAIN`) is optional, and keeps the URL the same between runs.
 
-### Google Maps
+### Geocoding
 
-`REHEARSAL_GOOGLE_MAPS_API_KEY` is used for geocoding and time zones. System Health needs it to be green.
+Staging geocodes and looks up time zones with Google Maps by default, using `REHEARSAL_GOOGLE_MAPS_API_KEY`. System Health needs the key to be green.
+
+To use [BMLT Geo](../general/geocoding-providers.md) instead, set `REHEARSAL_GEOCODING_PROVIDER=bmlt_geo` and `REHEARSAL_BMLT_GEO_API_KEY`. The Google key isn't needed then. See [Rehearsing BMLT Geo](#rehearsing-bmlt-geo).
 
 ## Running it in Docker
 
@@ -156,6 +158,7 @@ They are the same with and without the runner:
 | `--no-admin-ui` | Leave out the `admin-ui` row (the Playwright spec). A single row re-run, such as `-- install`, leaves it out anyway. |
 | `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`, and it stays public through ngrok. Its work folder under `docker/rehearsal/.work/` keeps the release zip and, with `--upgrade`, the copy's database dump and code. Remove all of it with `docker/rehearsal/rehearse.sh --down` (the next run also does). |
 | `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
+| `-- --geocoding-rows` | Run only the rows that geocode. See [Rehearsing BMLT Geo](#rehearsing-bmlt-geo). |
 
 `php artisan yap:rehearse --list` lists the scenarios and the row each belongs to.
 
@@ -163,17 +166,48 @@ Staging is published on this machine's ports 8080 (yap), 8025 (Mailpit) and 4040
 
 `REHEARSAL_STARTUP_TIMEOUT` sets how many seconds staging gets to come up: 240 by default, 1200 with `--upgrade`, which restores and migrates the copy's database first. A path given in `REHEARSAL_SNAPSHOT` may be relative; it is taken from the folder you run the script in.
 
+## Rehearsing BMLT Geo
+
+A release supports two [geocoding providers](../general/geocoding-providers.md), and one rehearsal covers one of them. To cover both, do a full run on Google Maps, then repeat only the rows that geocode on BMLT Geo:
+
+```bash
+docker/rehearsal/rehearse-in-docker.sh --release 5.0.0-beta8
+REHEARSAL_GEOCODING_PROVIDER=bmlt_geo docker/rehearsal/rehearse-in-docker.sh --release 5.0.0-beta8 -- --geocoding-rows
+```
+
+For the second command to work, leave `REHEARSAL_GEOCODING_PROVIDER` out of the env file (the file wins over the shell) or change it there between the runs. Both keys can stay in the file. The BMLT Geo account must be approved and its email address verified. BMLT Geo is in yap from 5.0.0-beta8.
+
+`--geocoding-rows` runs these rows, about 5 calls:
+
+| Row | What it geocodes |
+|---|---|
+| meeting search | A zip code, a spoken city, and a spoken city in a spoken or chosen province. |
+| SMS meeting search | A zip code and a place name. `talk <zip>` also covers helpline routing by location: yap geocodes the zip to find the service body that covers it. |
+| admin: voicemail, reports, health | System Health tests the provider and its key with a geocode and a time zone lookup. |
+| voicemail | Nothing. It leaves the voicemail that the admin row plays, because a row passes only when all of it ran. |
+
+The voice helpline rows don't geocode in any rehearsal: each call is sent to a fixed service body. The language selector row searches by zip code in Spanish, which uses the same lookup as meeting search, so it isn't repeated.
+
+How the two runs are kept apart:
+
+- **Staging gets only the selected provider's key.** A BMLT Geo run has no Google key to fall back on, so it also proves that yap doesn't need one.
+- **The harness asks staging which provider it uses** before it changes any number, and stops if it isn't the one you chose. A release that doesn't know the setting would otherwise use Google and pass as a BMLT Geo run.
+- **The report names the provider** in its title, on its "Geocoding" line and in the JUnit suite name.
+
+`REHEARSAL_PIN_LATITUDE` and `REHEARSAL_PIN_LONGITUDE` pin the zip code and the time zone, so those lookups never reach the provider. Leave them unset here. If they are set, the report's "Geocoding" line says so.
+
 ## Running it in GitHub Actions
 
 `.github/workflows/rehearsal.yml` is **manual only** (`workflow_dispatch`), never on pull requests, and runs one rehearsal at a time. Its inputs:
 
 - `release`: a tag or URL
-- `scenarios`: optional, space-separated
+- `scenarios`: optional, space-separated, or `--geocoding-rows`
+- `geocoding_provider`: `google` (the default) or `bmlt_geo`
 - `admin_ui`: whether to run the Playwright spec
 
 It runs in the `rehearsal` environment. Give that environment these secrets (the same names as the env file):
 
-`REHEARSAL_TWILIO_ACCOUNT_SID`, `REHEARSAL_TWILIO_AUTH_TOKEN`, `REHEARSAL_HELPLINE_NUMBER`, `REHEARSAL_CALLER_NUMBER`, `REHEARSAL_VOLUNTEER_MALE_NUMBER`, `REHEARSAL_VOLUNTEER_FEMALE_NUMBER`, `REHEARSAL_PROTECTED_NUMBERS`, `REHEARSAL_GOOGLE_MAPS_API_KEY`, `REHEARSAL_BMLT_USERNAME`, `REHEARSAL_BMLT_PASSWORD`, `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`.
+`REHEARSAL_TWILIO_ACCOUNT_SID`, `REHEARSAL_TWILIO_AUTH_TOKEN`, `REHEARSAL_HELPLINE_NUMBER`, `REHEARSAL_CALLER_NUMBER`, `REHEARSAL_VOLUNTEER_MALE_NUMBER`, `REHEARSAL_VOLUNTEER_FEMALE_NUMBER`, `REHEARSAL_PROTECTED_NUMBERS`, `REHEARSAL_GOOGLE_MAPS_API_KEY`, `REHEARSAL_BMLT_GEO_API_KEY`, `REHEARSAL_BMLT_USERNAME`, `REHEARSAL_BMLT_PASSWORD`, `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`.
 
 Restrict the environment to protected branches or to required reviewers. The workflow can place calls on the account. The secrets are set only on the steps that run the rehearsal and restore the numbers, so installing dependencies (`npm ci` and its install scripts) never sees them.
 
@@ -192,7 +226,7 @@ Everything is redacted before it is written:
 
 - The rehearsal's numbers become their role (`[helpline]`, `[volunteerFemale]` …), and any other phone number becomes `[other number]`. System Health's Twilio checks can name another number on the account, such as a live helpline's.
 - The account SID becomes `AC[account]`.
-- Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the BMLT login, the Google Maps key (yap puts it in request URLs, which end up in error messages; in upgrade mode, the key the install actually uses) and the ngrok token.
+- Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the BMLT login, the Google Maps key (yap puts it in request URLs, which end up in error messages; in upgrade mode, the key the install actually uses), the BMLT Geo key and the ngrok token.
 - The reserved ngrok host (`NGROK_DOMAIN`) becomes `[staging host]`, the report's "Staging" line included.
 
 A secret shorter than 6 characters is not masked, because masking it would also mask ordinary words and numbers. yap:rehearse says which ones are that short, on the console and in the report's notes. A short BMLT password is the likely one: use a longer one for the rehearsal's BMLT account.
@@ -225,7 +259,7 @@ The staging container:
 3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) and signed-in web sessions are cleared too. Only the rehearsal admin, added afterwards, can sign in: BMLT sign-in is off until step 8 has cleared the copy (see step 5).
 4. replaces the code with the release
 5. writes `config.php` from the old one, minus anything that reaches a real person or account, and with the call and SMS flow settings reset (see below):
-   - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
+   - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so are the geocoding provider and its key. With Google Maps and no `REHEARSAL_GOOGLE_MAPS_API_KEY`, the old install's Google key is kept, and redacted like the rehearsal's. Its BMLT Geo key is never kept
    - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
    - BMLT sign-in is turned off (`bmlt_auth = false`). Any account on the rehearsal's root server could otherwise sign in, and its service body IDs can match the copy's real ones, which would show it their real volunteers. Step 8 turns it back on once nothing real is left
 6. starts the release, whose first request upgrades the copied database
