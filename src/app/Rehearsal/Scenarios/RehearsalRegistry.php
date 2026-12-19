@@ -31,6 +31,7 @@ class RehearsalRegistry
         'blocklist' => ['Blocklisted number rejected', ['blocklist']],
         'admin-voicemail-reports-health' => ['Admin: Play and delete a voicemail; reports show every call above; System Health is all green', ['admin-voicemail', 'admin-reports', 'system-health']],
         'admin-logins' => ['Admin: BMLT login, local login, a service-body admin\'s restricted view', ['admin-logins']],
+        'admin-ui' => ['Admin UI in a browser: sign-in, reports and System Health render', ['admin-ui']],
     ];
 
     /** @return array<string, RehearsalScenario> name => scenario, in run order */
@@ -58,6 +59,8 @@ class RehearsalRegistry
             new AdminLoginsRehearsal(),
             new AdminReportsRehearsal(),
             new SystemHealthRehearsal(),
+            // The browser, last: its Reports test needs the calls above.
+            new AdminUiRehearsal(),
         ] as $scenario) {
             $scenarios[$scenario->name()] = $scenario;
         }

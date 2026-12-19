@@ -165,6 +165,16 @@ class RehearsalConfig
                 }
             }
         }
+        // An entry in any other form would match nothing and protect nothing,
+        // silently. Named by position: the list is a secret.
+        foreach ($this->protectedNumbers as $i => $protected) {
+            if (!preg_match('/^\+[1-9]\d{6,14}$/', self::normalize($protected))) {
+                $problems[] = sprintf(
+                    'Entry %d of REHEARSAL_PROTECTED_NUMBERS is not an E.164 number like +15551234567, so it would protect nothing. Write each number as + and the country code, separated by commas.',
+                    $i + 1,
+                );
+            }
+        }
         $set = array_filter($this->numbers());
         if (count($set) !== count(array_unique($set))) {
             $problems[] = 'The helpline, caller and two volunteer numbers must all be different.';

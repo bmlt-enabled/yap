@@ -54,6 +54,9 @@ class Rehearsal
      */
     public ?string $smsProblem = null;
 
+    /** @var array<string, string> file name => contents, written next to the report, redacted */
+    public array $attachments = [];
+
     /** @var list<string> notes for the run summary that aren't any one row's */
     public array $notes = [];
 

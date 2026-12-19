@@ -924,3 +924,65 @@ test('dialback: the volunteer calls back with the PIN and reaches the caller; a 
         ->toContain('a wrong PIN → "invalid pin entry", nobody rung')
         ->toContain('admin-reports does not look for the helpline leg (wrong PIN): yap records no call event for it');
 });
+
+// --- admin-ui: the Playwright spec, as a row of the report --------------------
+
+/**
+ * Fake `npx playwright test`: write $junit where the spec's reporter would,
+ * and an error-context.md into its output folder, then exit $exit.
+ */
+function fakePlaywright(string $junit, int $exit, ?array &$ran = null): void
+{
+    config(['rehearsal.playwright_package' => sys_get_temp_dir()]);
+    \Illuminate\Support\Facades\Process::fake(function (\Illuminate\Process\PendingProcess $process) use ($junit, $exit, &$ran) {
+        $ran = $process;
+        file_put_contents($process->environment['PLAYWRIGHT_JUNIT_OUTPUT_FILE'], $junit);
+        $output = substr((string) collect($process->command)->first(fn ($arg) => str_starts_with($arg, '--output=')), strlen('--output='));
+        mkdir($output, 0700, true);
+        file_put_contents("{$output}/error-context.md", 'password: admin-password');
+
+        return \Illuminate\Support\Facades\Process::result(exitCode: $exit);
+    });
+}
+
+const R_JUNIT_PASS = '<testsuites><testsuite name="admin.spec.js"><testcase name="the admin signs in"/><testcase name="reports list the calls"/></testsuite></testsuites>';
+
+test('admin-ui: the browser spec is a row of the report, and its output folder is deleted', function () {
+    fakeStaging();
+    fakePlaywright(R_JUNIT_PASS, 0, $ran);
+
+    expect(runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]))->toBe(0);
+
+    expect(rehearsalReport())->toContain('### `admin-ui` — ✅ pass')
+        ->toContain('browser: the admin signs in')
+        ->toContain('| Admin UI in a browser: sign-in, reports and System Health render | ✅ pass |');
+    expect($ran->environment)->toMatchArray(['BASE_URL' => R_ADMIN_URL, 'REHEARSAL_ADMIN_USERNAME' => 'rehearsal-admin'])
+        ->and($ran->command)->toContain('--retries=0')
+        ->and(file_get_contents($this->reportDir . '/admin-ui-junit.xml'))->toContain('the admin signs in');
+    $output = substr((string) collect($ran->command)->first(fn ($arg) => str_starts_with($arg, '--output=')), strlen('--output='));
+    expect(is_dir(dirname($output)))->toBeFalse();
+});
+
+test('admin-ui: a failed browser test fails the row, the verdict and the exit code together', function () {
+    fakeStaging();
+    fakePlaywright('<testsuites><testsuite><testcase name="the admin signs in"/><testcase name="System Health renders"><failure message="Timed out waiting for System Health heading, admin-password typed">stack</failure></testcase></testsuite></testsuites>', 1);
+
+    expect(runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('### `admin-ui` — ❌ fail')
+        ->toContain('System Health renders: Timed out waiting for System Health heading')
+        ->not->toContain('✅ pass: every row that ran passed in full')
+        ->not->toContain('admin-password');
+    expect(file_get_contents($this->reportDir . '/admin-ui-junit.xml'))->not->toContain('admin-password');
+});
+
+test('admin-ui: without Playwright the row is skipped and the run is not a pass; --no-admin-ui leaves it out', function () {
+    fakeStaging();
+    config(['rehearsal.playwright_package' => sys_get_temp_dir() . '/no-such-playwright']);
+
+    expect(runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]))->toBe(1)
+        ->and(rehearsalReport())->toContain('Playwright is not installed in src/');
+
+    expect(runRehearsal(['scenarios' => ['admin-ui', 'blocklist'], '--no-retry' => true, '--no-admin-ui' => true]))->not->toBeNull()
+        ->and(rehearsalReport())->not->toContain('### `admin-ui`');
+});

@@ -7,12 +7,13 @@
 #      Apache, MariaDB 10.6, Mailpit, ngrok),
 #   3. upgrade mode only: run System Health's one-time database upgrade, then
 #      clear the copy's real contacts and credentials (sanitize.sh),
-#   4. run php artisan yap:rehearse against it from this checkout,
-#   5. run the admin UI spec (Playwright) against it, unless --no-admin-ui,
-#   6. restore the numbers if the run was cut short (also on Ctrl-C or a
+#   4. run php artisan yap:rehearse against it from this checkout: the
+#      calls and texts, the admin API, and last the admin UI in a browser
+#      (Playwright), unless --no-admin-ui,
+#   5. restore the numbers if the run was cut short (also on Ctrl-C or a
 #      cancelled CI job), keeping the snapshot until a restore succeeds,
-#   7. keep the report, JUnit and the staging logs (numbers, secrets redacted),
-#   8. tear it all down, unless --keep.
+#   6. keep the report, JUnit and the staging logs (numbers, secrets redacted),
+#   7. tear it all down, unless --keep.
 #
 # usage: docker/rehearsal/rehearse.sh [options] [-- yap:rehearse arguments]
 #   --release <tag|url|zip>   what to rehearse (default: $REHEARSAL_RELEASE)
@@ -20,7 +21,7 @@
 #                             section 3: upgrade a copy of a real 4.5.3 install
 #                             (local only; never give CI production data)
 #   --report-dir <dir>        where results go (default: ./rehearsal-<timestamp>)
-#   --no-admin-ui             skip the Playwright admin spec
+#   --no-admin-ui             leave out the admin-ui row (the Playwright spec)
 #   --keep                    leave the environment running afterwards
 #   --down                    tear down what --keep left (containers, volumes
 #                             and work folders), then exit
@@ -60,7 +61,7 @@ while [[ $# -gt 0 ]]; do
         --keep) KEEP=1; shift ;;
         --) shift; REHEARSE_ARGS=("$@"); break ;;
         --down) DOWN=1; shift ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
         *) echo "rehearse.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -255,7 +256,9 @@ tear_down_kept 2>/dev/null || true
 
 echo "== waiting for the install"
 for i in $(seq 1 120); do
-    "${COMPOSE[@]}" logs yap 2>/dev/null | grep -q "rehearsal: staging install up" && break
+    # grep -c reads to the end: -q would stop early and, under pipefail, the
+    # cut-off log command would turn a match into a failure.
+    "${COMPOSE[@]}" logs yap 2>/dev/null | grep -c "rehearsal: staging install up" >/dev/null && break
     [[ "$i" -eq 120 ]] && { echo "rehearse.sh: the staging install did not come up" >&2; "${COMPOSE[@]}" logs yap | redact | tail -50; exit 1; }
     sleep 2
 done
@@ -305,6 +308,10 @@ if [[ "${REHEARSAL_UPGRADE:-0}" == "1" ]]; then
 fi
 
 # --- the rehearsal ------------------------------------------------------------
+# The admin UI (the Playwright spec) is the admin-ui row of yap:rehearse, so
+# its result is in the report and its verdict like any other row.
+ADMIN_UI_ARGS=()
+[[ "$ADMIN_UI" == "1" ]] || ADMIN_UI_ARGS=(--no-admin-ui)
 status=0
 rehearse() {
     cd "$SRC"
@@ -313,33 +320,10 @@ rehearse() {
         --report-dir="$REPORT_DIR" \
         --snapshot="$REHEARSAL_SNAPSHOT" \
         --release="$LABEL" \
+        "${ADMIN_UI_ARGS[@]+"${ADMIN_UI_ARGS[@]}"}" \
         "${REHEARSE_ARGS[@]+"${REHEARSE_ARGS[@]}"}"
 }
 in_background rehearse || status=$?
-
-# --- the admin UI, in a browser -----------------------------------------------
-if [[ "$ADMIN_UI" == "1" ]]; then
-    if [[ -d "$SRC/node_modules/@playwright/test" ]]; then
-        echo "== admin UI (Playwright)"
-        # Playwright's output (an error-context.md page snapshot per failed
-        # test, with whatever was typed into the form, passwords included)
-        # stays in $WORK, which is deleted and never uploaded. Only its JUnit
-        # file reaches the report, redacted.
-        admin_ui() {
-            cd "$SRC"
-            BASE_URL="$LOCAL_URL" PLAYWRIGHT_JUNIT_OUTPUT_FILE="$WORK/admin-ui-junit.xml" \
-                exec npx playwright test -c playwright.rehearsal.config.js --output="$WORK/admin-ui"
-        }
-        in_background admin_ui || status=1
-        [[ -f "$WORK/admin-ui-junit.xml" ]] && redact < "$WORK/admin-ui-junit.xml" > "$REPORT_DIR/admin-ui-junit.xml"
-    else
-        # Not a silent pass: the run fails, and the report says why.
-        echo "rehearse.sh: the admin UI was not checked: run npm ci in src/ (and npx playwright install chromium), or pass --no-admin-ui to leave it out" >&2
-        printf '\n**Admin UI (Playwright): not run.** Playwright is not installed in src/, so the browser check did not run; the run fails. Pass `--no-admin-ui` to leave it out on purpose.\n' \
-            >> "$REPORT_DIR/rehearsal-report.md"
-        status=1
-    fi
-fi
 
 echo "== report: $REPORT_DIR/rehearsal-report.md"
 exit "$status"

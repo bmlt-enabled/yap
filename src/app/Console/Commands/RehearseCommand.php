@@ -13,6 +13,7 @@ use App\Rehearsal\Report;
 use App\Rehearsal\Robot\HttpRobot;
 use App\Rehearsal\Robot\Robot;
 use App\Rehearsal\ScenarioResult;
+use App\Rehearsal\Scenarios\AdminUiRehearsal;
 use App\Rehearsal\Scenarios\RehearsalRegistry;
 use App\Rehearsal\Telephony\Telephony;
 use App\Rehearsal\Telephony\TwilioTelephony;
@@ -40,6 +41,7 @@ class RehearseCommand extends Command
         {--snapshot= : Where to keep the numbers\' original configuration (default: a file in the system temp dir)}
         {--release= : The release being rehearsed, for the report}
         {--no-retry : Do not retry a failed scenario}
+        {--no-admin-ui : Leave out the admin-ui row (the Playwright spec in a browser)}
         {--restore-numbers= : Restore the numbers from a snapshot file left by a crashed run, and exit}';
 
     protected $description = 'Rehearse a release on real Twilio against a staging install (opt-in; see the rehearsal docs)';
@@ -56,6 +58,9 @@ class RehearseCommand extends Command
 
         try {
             $names = RehearsalRegistry::resolve((array) $this->argument('scenarios'));
+            if ($this->option('no-admin-ui')) {
+                $names = array_values(array_diff($names, [AdminUiRehearsal::NAME]));
+            }
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage() . '. Use --list to see them.');
 
@@ -130,7 +135,7 @@ class RehearseCommand extends Command
             'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
             'Finished' => Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC',
         ]), $rehearsal->notes);
-        $this->writeReport($report, $reportDir);
+        $this->writeReport($report, $reportDir, $rehearsal->attachments, $redactor);
 
         return $report->passed() ? self::SUCCESS : self::FAILURE;
     }
@@ -311,7 +316,8 @@ class RehearseCommand extends Command
         throw new \LogicException('unreachable');
     }
 
-    private function writeReport(Report $report, string $dir): void
+    /** @param array<string, string> $attachments file name => contents */
+    private function writeReport(Report $report, string $dir, array $attachments, Redactor $redactor): void
     {
         if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
             $this->error("Cannot create {$dir}; printing the report instead.");
@@ -321,6 +327,9 @@ class RehearseCommand extends Command
         }
         file_put_contents("{$dir}/rehearsal-report.md", $report->markdown());
         file_put_contents("{$dir}/rehearsal-junit.xml", $report->junit());
+        foreach ($attachments as $name => $contents) {
+            file_put_contents("{$dir}/" . basename($name), $redactor->redact($contents));
+        }
         $this->info("Report: {$dir}/rehearsal-report.md");
 
         $summary = getenv('GITHUB_STEP_SUMMARY');

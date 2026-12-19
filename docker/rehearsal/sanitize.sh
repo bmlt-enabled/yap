@@ -14,7 +14,9 @@
 #                           hash of a random value nobody knows. The rehearsal
 #                           admin (REHEARSAL_ADMIN_USERNAME) is kept.
 #   personal_access_tokens  API tokens of anyone but the rehearsal admin
-#   sessions                every signed-in session
+#   sessions                dialback PINs, each leading to a real caller's
+#                           call (not sign-ins: staging keeps its web sessions
+#                           in files, in a folder of its own)
 #
 # With no option, after the release has upgraded the copy: the above again,
 # then the rows of
@@ -60,7 +62,7 @@ fi
 find_table sessions
 if [ "$found" = 1 ]; then
     mysql_cli "$MYSQL_DATABASE" -e "DELETE FROM sessions"
-    echo "rehearsal: cleared sessions"
+    echo "rehearsal: cleared the dialback PINs (sessions)"
 fi
 
 [ "${1:-}" = "--credentials" ] && exit 0
