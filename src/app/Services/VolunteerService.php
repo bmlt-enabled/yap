@@ -15,7 +15,6 @@ use App\Structures\VolunteerInfo;
 use App\Structures\VolunteerReportInfo;
 use App\Utilities\VolunteerRoutingHelpers;
 use App\Utilities\VolunteerScheduleHelpers;
-use DateTime;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 
@@ -100,7 +99,7 @@ class VolunteerService extends Service
                 if (isset($volunteers[$v]->time_zone) && $volunteers[$v]->time_zone !== "") {
                     date_default_timezone_set($volunteers[$v]->time_zone);
                 }
-                $current_time = new DateTime();
+                $current_time = now();
                 if (VolunteerRoutingHelpers::checkVolunteerRoutingTime($current_time, $volunteers, $v)
                     && VolunteerRoutingHelpers::checkVolunteerRoutingType($volunteer_routing_params, $volunteers, $v)
                     && VolunteerRoutingHelpers::checkVolunteerRoutingGender($volunteer_routing_params, $volunteers, $v)

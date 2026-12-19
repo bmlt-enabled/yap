@@ -12,7 +12,21 @@ class VolunteerRoutingHelpers
     public static function checkVolunteerRoutingTime(DateTime $current_time, $volunteers, $v): bool
     {
         return ($current_time >= (new DateTime($volunteers[$v]->start))
-            && $current_time <= (new DateTime($volunteers[$v]->end)));
+            && $current_time <= self::shiftEnd($volunteers[$v]->end));
+    }
+
+    /**
+     * 11:59 PM is the latest end the admin can pick, and what its 24/7 button
+     * saves, so it means "until midnight". Without this nobody is on shift from
+     * 23:59:00 to midnight. Every other end time is exact.
+     */
+    private static function shiftEnd(string $end): DateTime
+    {
+        $shift_end = new DateTime($end);
+
+        return $shift_end->format('H:i') === '23:59'
+            ? $shift_end->setTime(23, 59, 59, 999999)
+            : $shift_end;
     }
 
     public static function checkVolunteerRoutingLanguage($volunteer_routing_params, $volunteers, $v): bool
