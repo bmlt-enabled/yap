@@ -97,7 +97,9 @@ class LiveCall
             fn () => sprintf('The %s (%s) heard: %s', $this->party, $this->sid, Transcript::tail($this->heard($after))),
         );
         $this->since = $resume;
-        $this->rehearsal->log("    ✓ {$this->party} heard \"{$phrases[0]}\"");
+        $heard = $this->heard($after);
+        $matched = current(array_filter($phrases, fn (string $phrase) => Transcript::contains($heard, $phrase))) ?: $phrases[0];
+        $this->rehearsal->log("    ✓ {$this->party} heard \"{$matched}\"");
 
         return $this;
     }

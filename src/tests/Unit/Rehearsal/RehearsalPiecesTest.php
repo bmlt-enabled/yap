@@ -157,6 +157,8 @@ describe('Transcript', function () {
         'digits spelled out' => ['press 2 to search for meetings', 'press two to search', true],
         'punctuation and case' => ['You have a call from the helpline, press 1 to accept.', 'you have a call from the helpline', true],
         'words out of order' => ['for meetings, search', 'search for meetings', true],
+        'no counts, though it is short' => ['No results found.', 'no results found', true],
+        'found results is not no results found' => ['Meeting information, found listing the top 5 results.', 'no results found', false],
         'accents' => ['Ingrese su código postal. Más reuniones', 'codigo postal mas', true],
         'accents in the phrase' => ['ingrese su codigo postal', 'código postal', true],
         'a compound word heard split' => ['please enter the dial back pin followed by the pound sign', 'dialback pin', true],

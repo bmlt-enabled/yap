@@ -9,7 +9,10 @@ use Illuminate\Support\Str;
  * prompts yap is expected to play. Speech recognition is noisy, so a phrase
  * matches when, after lower-casing, stripping punctuation and accents and
  * spelling out digits, either the phrase appears as is, or every word of it
- * longer than two letters appears somewhere in the text.
+ * longer than two letters appears somewhere in the text. "No" is the one
+ * short word that always counts: it flips the meaning, and without it "no
+ * results found" matched "meeting information found, listing the top five
+ * results" (the first live rehearsal of 5.0.0-beta8).
  *
  * Recognition also joins and splits compound words ("dialback" or "dial
  * back", "helpline" or "help line"), so both forms are the same: a word of
@@ -21,6 +24,9 @@ class Transcript
 {
     private const DIGITS = ['0' => 'zero', '1' => 'one', '2' => 'two', '3' => 'three', '4' => 'four',
         '5' => 'five', '6' => 'six', '7' => 'seven', '8' => 'eight', '9' => 'nine'];
+
+    /** Words of two letters or fewer that still have to be heard for a phrase to match. */
+    private const SIGNIFICANT_SHORT_WORDS = ['no'];
 
     public static function normalize(string $text): string
     {
@@ -62,7 +68,7 @@ class Transcript
                 $i++;
                 continue;
             }
-            if (strlen($cue[$i]) <= 2) {
+            if (strlen($cue[$i]) <= 2 && !in_array($cue[$i], self::SIGNIFICANT_SHORT_WORDS, true)) {
                 continue;
             }
             if (!isset($words[$cue[$i]])) {
