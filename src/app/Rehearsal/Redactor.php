@@ -46,10 +46,13 @@ class Redactor
      * Any other phone number, such as a live helpline on the same account
      * that System Health's Twilio checks name: E.164 (+ and 8 to 15 digits),
      * a bare US number (10 digits starting 2-9, or 11 starting 1), or one
-     * written with separators. Not part of a longer word or number, so SIDs
-     * (CA…), conference names (1006_1234567_1797634000) and Unix times stay.
+     * written with separators, or URL-encoded (%2B and the digits, as yap
+     * writes a caller's number into callback URLs that Apache logs). Not part
+     * of a longer word or number, so SIDs (CA…), conference names
+     * (1006_1234567_1797634000) and Unix times stay.
      */
     private const OTHER_NUMBERS = [
+        '/%2B\d{8,15}(?![\w])/i',
         '/(?<![\w+])\+\d{8,15}(?![\w])/',
         '/(?<![\w.+])1?[2-9]\d{2}[2-9]\d{6}(?![\w])/',
         '/(?<![\w+])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\w])/',

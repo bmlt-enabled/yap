@@ -41,6 +41,11 @@ services:
       - ${REHEARSAL_UPGRADE_DIR:-./empty}:/upgrade:ro
     environment:
       TRUSTED_PROXIES: "*"
+      # The harness and the Playwright spec sign in and call the admin API from
+      # one address, more than yap's production limits (5 logins and 60 API
+      # calls a minute) allow; this is how yap's own e2e suite relaxes them
+      # (src/app/Providers/RouteServiceProvider.php).
+      E2E_TESTING: "1"
       YAP_REHEARSAL_ROBOT_TOKEN: ${REHEARSAL_ROBOT_TOKEN:?set REHEARSAL_ROBOT_TOKEN}
       YAP_REHEARSAL_ROBOT_DIR: /var/tmp/yap-rehearsal-robot
       REHEARSAL_UPGRADE: ${REHEARSAL_UPGRADE:-0}

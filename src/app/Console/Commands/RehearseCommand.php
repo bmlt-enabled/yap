@@ -67,7 +67,7 @@ class RehearseCommand extends Command
             : ($config->accountSid !== '' && $config->authToken !== '' ? new TwilioTelephony(new Client($config->accountSid, $config->authToken)) : null);
 
         if ($file = $this->option('restore-numbers')) {
-            return $this->restore($telephony, (string) $file, $say);
+            return $this->restore($telephony, (string) $file, $say, $redactor);
         }
 
         $problems = $config->problems();
@@ -151,7 +151,7 @@ class RehearseCommand extends Command
         return self::SUCCESS;
     }
 
-    private function restore(?Telephony $telephony, string $file, callable $say): int
+    private function restore(?Telephony $telephony, string $file, callable $say, Redactor $redactor): int
     {
         if ($telephony === null) {
             $this->error('Set REHEARSAL_TWILIO_ACCOUNT_SID and REHEARSAL_TWILIO_AUTH_TOKEN to restore the numbers.');
@@ -167,7 +167,9 @@ class RehearseCommand extends Command
             unlink($file);
             $say("Removed {$file}");
         } catch (RehearsalFailed $e) {
-            $this->error($e->getMessage());
+            // Names the number; the redactor masks it even when only the
+            // snapshot, not the environment, knows it.
+            $this->error($redactor->redact($e->getMessage()));
 
             return self::FAILURE;
         }

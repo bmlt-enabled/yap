@@ -36,10 +36,10 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
      *
      * @param array<string, mixed> $query override_* settings for this call
      */
-    protected function callMenu(Rehearsal $rehearsal, Outcome $outcome, array $query = [], array $menu = self::MENU): LiveCall
+    protected function callMenu(Rehearsal $rehearsal, Outcome $outcome, array $query = [], array $menu = self::MENU, ?int $timeLimit = null): LiveCall
     {
         $rehearsal->pointHelpline($query + $rehearsal->config->locationOverrides());
-        $caller = $rehearsal->callHelpline();
+        $caller = $rehearsal->callHelpline(timeLimit: $timeLimit);
         $outcome->evidence('caller call', $caller->sid);
 
         return $caller->waitHeard($menu);
@@ -94,13 +94,20 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
         ];
     }
 
-    /** Remember the helpline leg yap answered, for the reports row. */
+    /**
+     * Remember the helpline leg yap answered, for the reports row. A leg
+     * Twilio's log doesn't show is noted here and left unchecked there.
+     */
     protected function track(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call, string $label = 'helpline leg'): void
     {
         $sid = $rehearsal->trackHelplineLeg($call);
         if ($sid !== null) {
             $outcome->evidence($label, $sid);
+
+            return;
         }
+        $rehearsal->untrackedCalls[] = "{$this->name()}: {$label} ({$call->sid})";
+        $outcome->note("Twilio's call log did not show the {$label} of call {$call->sid}, so admin-reports cannot look for it.");
     }
 
     /**

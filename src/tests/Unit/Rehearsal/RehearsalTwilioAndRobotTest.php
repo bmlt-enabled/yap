@@ -341,6 +341,39 @@ describe('write-config.php', function () {
 });
 
 describe('rehearse.sh and docker-compose.yml', function () {
+    test('redact() masks the rehearsal\'s numbers and secrets, and any other number however it is written', function () {
+        $script = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/rehearse.sh');
+        expect(preg_match('/^redact\(\) \{\n.*?^\}\n/ms', $script, $function))->toBe(1);
+
+        $process = proc_open(['bash', '-c', $function[0] . 'redact'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, null, [
+            'PATH' => getenv('PATH'),
+            'REHEARSAL_HELPLINE_NUMBER' => '+15550000001',
+            'REHEARSAL_TWILIO_AUTH_TOKEN' => 'auth-token-abcdef',
+        ]);
+        fwrite($pipes[0], "GET /index.php?Called=%2B15550000001&Caller=%2B19195550123&caller_number=%2b447700900123 token auth-token-abcdef\n");
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        expect(proc_close($process))->toBe(0, $err)
+            ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret]\n");
+    });
+
+    test('every line of rehearsal.env.example loads in bash once uncommented', function () {
+        $example = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/rehearsal.env.example');
+        $uncommented = preg_replace('/^# (REHEARSAL_[A-Z_]+=)/m', '$1', $example);
+        $file = tempnam(sys_get_temp_dir(), 'rehearsal-env');
+        file_put_contents($file, $uncommented);
+
+        $process = proc_open(['bash', '-c', 'set -eu; set -a; source "$1"; set +a; printf "%s|%s" "$REHEARSAL_PROVINCE" "$REHEARSAL_CITY"', 'bash', $file], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, null, ['PATH' => getenv('PATH')]);
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        $status = proc_close($process);
+        unlink($file);
+
+        expect($status)->toBe(0, $err)->and($out)->toBe('New York|Geneva');
+    });
+
     test('never set a variable yap:rehearse reads for anything but what yap:rehearse reads it as', function () {
         $root = __DIR__ . '/../../../..';
         preg_match_all("/\\\$env\\('([A-Z_]+)'/", file_get_contents("{$root}/src/app/Rehearsal/RehearsalConfig.php"), $read);

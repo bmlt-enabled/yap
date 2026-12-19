@@ -149,6 +149,7 @@ redact() {
         while (my $line = <STDIN>) {
             $line =~ s/\Q$_->[0]\E/$_->[1]/g for @pairs;
             # Any other phone number (as in src/app/Rehearsal/Redactor.php).
+            $line =~ s/%2B\d{8,15}(?!\w)/[other number]/gi;
             $line =~ s/(?<![\w+])\+\d{8,15}(?!\w)/[other number]/g;
             $line =~ s/(?<![\w.+])1?[2-9]\d{2}[2-9]\d{6}(?!\w)/[other number]/g;
             $line =~ s/(?<![\w+])(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\w)/[other number]/g;
