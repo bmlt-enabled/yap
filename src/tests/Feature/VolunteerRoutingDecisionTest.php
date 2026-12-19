@@ -341,3 +341,85 @@ test('nobody on shift falls through to the unknown number', function () {
 
     expect(($this->getVolunteerFor)($params)->phoneNumber)->toBe(SpecialPhoneNumber::UNKNOWN);
 });
+
+/*
+|--------------------------------------------------------------------------
+| Shift boundaries
+|--------------------------------------------------------------------------
+|
+| Regression coverage for https://github.com/bmlt-enabled/yap/issues/1717.
+| The admin's 24/7 button saves 12:00 AM to 11:59 PM for every day, which used
+| to leave nobody on shift from 23:59:00 to midnight. 2026-12-18 is a Friday
+| (day 6).
+*/
+
+function routingShift(int $day, string $startTime, string $endTime): array
+{
+    return ["day" => $day, "tz" => ROUTING_SHIFT_TZ, "start_time" => $startTime, "end_time" => $endTime];
+}
+
+test('a 24/7 volunteer is on shift across midnight', function (int $strategy, string $time) {
+    ($this->seedVolunteers)([routingVolunteer("Always On", ROUTING_MALE_NUMBER)]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse($time, ROUTING_SHIFT_TZ));
+
+    $params = routingRoutingParameters($this->serviceBodyId);
+    $params->cycle_algorithm = $strategy;
+
+    expect(($this->getVolunteerFor)($params)->phoneNumber)->toBe(ROUTING_MALE_NUMBER);
+})->with([
+    'linear loop forever' => [CycleAlgorithm::LINEAR_LOOP_FOREVER],
+    'linear cycle and voicemail' => [CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL],
+    'random loop forever' => [CycleAlgorithm::RANDOM_LOOP_FOREVER],
+    'blasting' => [CycleAlgorithm::BLASTING],
+    'random cycle and voicemail' => [CycleAlgorithm::RANDOM_CYCLE_AND_VOICEMAIL],
+])->with([
+    '23:59:00' => ['2026-12-18 23:59:00'],
+    '23:59:30' => ['2026-12-18 23:59:30'],
+    'the last microsecond of the day' => ['2026-12-18 23:59:59.999999'],
+    'midnight' => ['2026-12-19 00:00:00'],
+]);
+
+test('a shift that ends at 11:59 PM stops at midnight', function (string $time, string $expectedNumber) {
+    ($this->seedVolunteers)([
+        routingVolunteer("Friday", ROUTING_MALE_NUMBER, shiftSchedule: routingShifts(onlyDay: 6)),
+    ]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse($time, ROUTING_SHIFT_TZ));
+
+    expect(($this->getVolunteerFor)(routingRoutingParameters($this->serviceBodyId))->phoneNumber)->toBe($expectedNumber);
+})->with([
+    'Friday 23:59:30' => ['2026-12-18 23:59:30', ROUTING_MALE_NUMBER],
+    'Saturday 00:00:00' => ['2026-12-19 00:00:00', SpecialPhoneNumber::UNKNOWN],
+]);
+
+test('a shift that ends before 11:59 PM still ends exactly then', function (string $endTime, string $time, string $expectedNumber) {
+    ($this->seedVolunteers)([
+        routingVolunteer("Day Shift", ROUTING_MALE_NUMBER, shiftSchedule: base64_encode(json_encode([
+            routingShift(6, "09:00 AM", $endTime),
+        ]))),
+    ]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse($time, ROUTING_SHIFT_TZ));
+
+    expect(($this->getVolunteerFor)(routingRoutingParameters($this->serviceBodyId))->phoneNumber)->toBe($expectedNumber);
+})->with([
+    '5 PM, at 17:00:00' => ['05:00 PM', '2026-12-18 17:00:00', ROUTING_MALE_NUMBER],
+    '5 PM, at 17:00:01' => ['05:00 PM', '2026-12-18 17:00:01', SpecialPhoneNumber::UNKNOWN],
+    '11:58 PM, at 23:58:01' => ['11:58 PM', '2026-12-18 23:58:01', SpecialPhoneNumber::UNKNOWN],
+]);
+
+test('an overnight volunteer has no gap at midnight', function (string $time, string $expectedNumber) {
+    // A shift is a single day, so 10 PM to 6 AM is saved as two.
+    ($this->seedVolunteers)([
+        routingVolunteer("Overnight", ROUTING_MALE_NUMBER, shiftSchedule: base64_encode(json_encode([
+            routingShift(6, "10:00 PM", "11:59 PM"),
+            routingShift(7, "12:00 AM", "06:00 AM"),
+        ]))),
+    ]);
+    $this->travelTo(\Illuminate\Support\Carbon::parse($time, ROUTING_SHIFT_TZ));
+
+    expect(($this->getVolunteerFor)(routingRoutingParameters($this->serviceBodyId))->phoneNumber)->toBe($expectedNumber);
+})->with([
+    'before the shift' => ['2026-12-18 21:59:59', SpecialPhoneNumber::UNKNOWN],
+    'the last minute of Friday' => ['2026-12-18 23:59:30', ROUTING_MALE_NUMBER],
+    'Saturday midnight' => ['2026-12-19 00:00:00', ROUTING_MALE_NUMBER],
+    'after the shift' => ['2026-12-19 06:00:01', SpecialPhoneNumber::UNKNOWN],
+]);

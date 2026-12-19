@@ -21,6 +21,7 @@ Includes all applicable fixes from 4.5.1–4.5.4.
 * **Local passwords are stored as salted bcrypt hashes.** Existing SHA-256 hashes keep working and are replaced at the next login. See the [users docs](https://yap.bmlt.app/general/users). [#1675]
 * **Voicemail playback and email attachments work with Twilio media auth.** Links go through a signed `/media` endpoint that fetches recordings with the account credentials. Ports the 4.5.2 fix to 5.0. [#1664]
 * **Fake-Twilio call/SMS simulator for development and CI.** With `TWILIO_FAKE_MODE=true`, `php artisan yap:simulate` drives signed calls and SMS against a running instance. See the [simulator docs](https://yap.bmlt.app/miscellaneous/simulator). [#1650] [#1681]
+* **24/7 volunteers are routed calls in the last minute of the day.** A shift that ends at 11:59 PM, which is what the **24/7** button saves, now runs until midnight instead of 23:59:00. Saved shifts don't need to be changed. [#1717]
 * **SMS helpline requests no longer fail with HTTP 500.** The texter's number now comes from Twilio's `From` field instead of an `OriginalCallerId` parameter Twilio never sends. [#1681]
 * **Volunteers no longer hear "an application error has occurred" when the caller hangs up first.** Helpline answer handlers tell the volunteer the caller hung up and hang up instead of returning HTTP 500. [#1644]
 * **Voicemail Delete removes the recording from Twilio.** Rows with no call record can be deleted, and several voicemails can be deleted at once. [#1641]
