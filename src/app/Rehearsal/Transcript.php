@@ -10,6 +10,12 @@ use Illuminate\Support\Str;
  * matches when, after lower-casing, stripping punctuation and accents and
  * spelling out digits, either the phrase appears as is, or every word of it
  * longer than two letters appears somewhere in the text.
+ *
+ * Recognition also joins and splits compound words ("dialback" or "dial
+ * back", "helpline" or "help line"), so both forms are the same: a word of
+ * the phrase also matches two neighbouring words heard, and two neighbouring
+ * words of the phrase also match one word heard. Each holds for "heard" and
+ * "not heard" checks alike, since both use contains().
  */
 class Transcript
 {
@@ -39,18 +45,33 @@ class Transcript
             return true;
         }
 
-        $words = array_flip(explode(' ', $heard));
-        $significant = array_filter(explode(' ', $phrase), fn (string $word) => strlen($word) > 2);
-        if ($significant === []) {
-            return false;
-        }
-        foreach ($significant as $word) {
-            if (!isset($words[$word])) {
-                return false;
-            }
+        // Each word heard, and each pair of neighbouring words joined.
+        $heardWords = explode(' ', $heard);
+        $words = array_flip($heardWords);
+        for ($i = 0; $i + 1 < count($heardWords); $i++) {
+            $words[$heardWords[$i] . $heardWords[$i + 1]] = true;
         }
 
-        return true;
+        $cue = explode(' ', $phrase);
+        $checked = 0;
+        for ($i = 0; $i < count($cue); $i++) {
+            // Two words of the phrase heard as one ("help line", "helpline").
+            if (isset($cue[$i + 1]) && strlen($cue[$i] . $cue[$i + 1]) > 2 && isset($words[$cue[$i] . $cue[$i + 1]])
+                && !isset($words[$cue[$i]])) {
+                $checked++;
+                $i++;
+                continue;
+            }
+            if (strlen($cue[$i]) <= 2) {
+                continue;
+            }
+            if (!isset($words[$cue[$i]])) {
+                return false;
+            }
+            $checked++;
+        }
+
+        return $checked > 0;
     }
 
     /** @param list<string> $phrases */

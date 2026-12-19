@@ -55,7 +55,32 @@ class RehearsalConfig
         public int $cueTimeout = 45,
         /** Other secrets the staging install is given (Google Maps key, ngrok token, the BMLT login), only ever masked. */
         public array $otherSecrets = [],
+        /** The reserved ngrok host (NGROK_DOMAIN, a secret in CI), only ever masked. */
+        public string $stagingHost = '',
     ) {
+    }
+
+    /** The secrets each redactor masks, by variable. */
+    public const MASKED_SECRETS = [
+        'REHEARSAL_TWILIO_AUTH_TOKEN', 'REHEARSAL_ROBOT_TOKEN', 'REHEARSAL_ADMIN_PASSWORD', 'REHEARSAL_GOOGLE_MAPS_API_KEY',
+        'NGROK_AUTHTOKEN', 'REHEARSAL_BMLT_USERNAME', 'REHEARSAL_BMLT_PASSWORD',
+    ];
+
+    /** The shortest secret the redactors mask: a shorter one would also mask ordinary words. */
+    public const SHORTEST_MASKED = 6;
+
+    /**
+     * Secrets set but too short to mask, by variable name: what they hide
+     * can appear in the report as it is.
+     *
+     * @return list<string>
+     */
+    public static function unmaskedSecrets(): array
+    {
+        return array_values(array_filter(
+            self::MASKED_SECRETS,
+            fn (string $name) => ($value = trim((string) getenv($name))) !== '' && strlen($value) < self::SHORTEST_MASKED,
+        ));
     }
 
     public static function fromEnvironment(): self
@@ -106,6 +131,7 @@ class RehearsalConfig
                 $env('REHEARSAL_BMLT_USERNAME'),
                 $env('REHEARSAL_BMLT_PASSWORD'),
             ])),
+            stagingHost: rtrim((string) preg_replace('#^https?://#i', '', $env('NGROK_DOMAIN')), '/'),
         );
     }
 

@@ -46,20 +46,10 @@ jobs:
       matrix:
         php:
           - "8.3"
+    # Secrets are set only on the steps that use them, so the dependency
+    # installs (npm ci and its install scripts) never see them.
     env:
       REHEARSAL_ENV_FILE: /dev/null
-      REHEARSAL_TWILIO_ACCOUNT_SID: ${{ secrets.REHEARSAL_TWILIO_ACCOUNT_SID }}
-      REHEARSAL_TWILIO_AUTH_TOKEN: ${{ secrets.REHEARSAL_TWILIO_AUTH_TOKEN }}
-      REHEARSAL_HELPLINE_NUMBER: ${{ secrets.REHEARSAL_HELPLINE_NUMBER }}
-      REHEARSAL_CALLER_NUMBER: ${{ secrets.REHEARSAL_CALLER_NUMBER }}
-      REHEARSAL_VOLUNTEER_MALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_MALE_NUMBER }}
-      REHEARSAL_VOLUNTEER_FEMALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_FEMALE_NUMBER }}
-      REHEARSAL_PROTECTED_NUMBERS: ${{ secrets.REHEARSAL_PROTECTED_NUMBERS }}
-      REHEARSAL_GOOGLE_MAPS_API_KEY: ${{ secrets.REHEARSAL_GOOGLE_MAPS_API_KEY }}
-      REHEARSAL_BMLT_USERNAME: ${{ secrets.REHEARSAL_BMLT_USERNAME }}
-      REHEARSAL_BMLT_PASSWORD: ${{ secrets.REHEARSAL_BMLT_PASSWORD }}
-      NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-      NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
       REPORT_DIR: ${{ github.workspace }}/rehearsal-report
 
     steps:
@@ -85,6 +75,18 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
           ADMIN_UI: ${{ inputs.admin_ui }}
           REHEARSAL_SNAPSHOT: ${{ runner.temp }}/rehearsal-number-snapshot.json
+          REHEARSAL_TWILIO_ACCOUNT_SID: ${{ secrets.REHEARSAL_TWILIO_ACCOUNT_SID }}
+          REHEARSAL_TWILIO_AUTH_TOKEN: ${{ secrets.REHEARSAL_TWILIO_AUTH_TOKEN }}
+          REHEARSAL_HELPLINE_NUMBER: ${{ secrets.REHEARSAL_HELPLINE_NUMBER }}
+          REHEARSAL_CALLER_NUMBER: ${{ secrets.REHEARSAL_CALLER_NUMBER }}
+          REHEARSAL_VOLUNTEER_MALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_MALE_NUMBER }}
+          REHEARSAL_VOLUNTEER_FEMALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_FEMALE_NUMBER }}
+          REHEARSAL_PROTECTED_NUMBERS: ${{ secrets.REHEARSAL_PROTECTED_NUMBERS }}
+          REHEARSAL_GOOGLE_MAPS_API_KEY: ${{ secrets.REHEARSAL_GOOGLE_MAPS_API_KEY }}
+          REHEARSAL_BMLT_USERNAME: ${{ secrets.REHEARSAL_BMLT_USERNAME }}
+          REHEARSAL_BMLT_PASSWORD: ${{ secrets.REHEARSAL_BMLT_PASSWORD }}
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
         run: |
           args=(--release "$RELEASE" --report-dir "$REPORT_DIR")
           [[ "$ADMIN_UI" == "true" ]] || args+=(--no-admin-ui)
@@ -99,6 +101,14 @@ jobs:
         if: always()
         env:
           REHEARSAL_SNAPSHOT: ${{ runner.temp }}/rehearsal-number-snapshot.json
+          # The account, and the numbers so the output names them by role.
+          REHEARSAL_TWILIO_ACCOUNT_SID: ${{ secrets.REHEARSAL_TWILIO_ACCOUNT_SID }}
+          REHEARSAL_TWILIO_AUTH_TOKEN: ${{ secrets.REHEARSAL_TWILIO_AUTH_TOKEN }}
+          REHEARSAL_HELPLINE_NUMBER: ${{ secrets.REHEARSAL_HELPLINE_NUMBER }}
+          REHEARSAL_CALLER_NUMBER: ${{ secrets.REHEARSAL_CALLER_NUMBER }}
+          REHEARSAL_VOLUNTEER_MALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_MALE_NUMBER }}
+          REHEARSAL_VOLUNTEER_FEMALE_NUMBER: ${{ secrets.REHEARSAL_VOLUNTEER_FEMALE_NUMBER }}
+          REHEARSAL_PROTECTED_NUMBERS: ${{ secrets.REHEARSAL_PROTECTED_NUMBERS }}
         run: |
           if [[ ! -f "$REHEARSAL_SNAPSHOT" ]]; then
             echo "Nothing to restore: the rehearsal restored the numbers itself."

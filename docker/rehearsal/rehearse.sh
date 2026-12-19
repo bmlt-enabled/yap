@@ -123,6 +123,9 @@ fi
 # the zip and the upgrade files are staged next to this script, not in $TMPDIR.
 mkdir -p "$WORK_ROOT"
 WORK="$(mktemp -d "$WORK_ROOT/yap-rehearsal.XXXXXX")"
+# The admin-ui row's Playwright output goes here, so teardown deletes it even
+# when a signal stops yap:rehearse before the row's own cleanup runs.
+export REHEARSAL_WORK_DIR="$WORK"
 # Until teardown takes over: an early exit (a mistyped --upgrade path) still
 # removes what was staged, which after --upgrade includes the old config.php.
 trap 'rm -rf "$WORK"' EXIT
@@ -201,6 +204,9 @@ redact() {
                         REHEARSAL_GOOGLE_MAPS_API_KEY NGROK_AUTHTOKEN REHEARSAL_BMLT_USERNAME REHEARSAL_BMLT_PASSWORD)) {
             my $s = $ENV{$var} // ""; push @pairs, [$s, "[secret]"] if length($s) >= 6;
         }
+        # The reserved ngrok host (a secret in CI), with or without its scheme.
+        (my $host = $ENV{NGROK_DOMAIN} // "") =~ s{^https?://|/+$}{}gi;
+        push @pairs, [$host, "[staging host]"] if $host ne "";
         @pairs = sort { length($b->[0]) <=> length($a->[0]) } @pairs;
         while (my $line = <STDIN>) {
             $line =~ s/\Q$_->[0]\E/$_->[1]/g for @pairs;
@@ -233,6 +239,8 @@ teardown() {
     trap - INT TERM
     # Numbers first: a cancelled CI job gets about ten seconds after its signal.
     restore_numbers || status=1
+    # Playwright's page snapshots, if the admin-ui row was cut off: even with --keep.
+    rm -rf "$WORK"/yap-rehearsal-admin-ui-*
     echo "== collecting staging logs"
     "${COMPOSE[@]}" logs --no-color yap 2>&1 | redact > "$REPORT_DIR/staging-apache.log"
     "${COMPOSE[@]}" exec -T yap sh -c 'cat storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"

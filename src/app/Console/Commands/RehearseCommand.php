@@ -100,6 +100,11 @@ class RehearseCommand extends Command
         $reportDir = (string) ($this->option('report-dir') ?: (getenv('REHEARSAL_REPORT_DIR') ?: sys_get_temp_dir() . '/yap-rehearsal-' . date('Ymd-His')));
         $snapshot = (string) ($this->option('snapshot') ?: sys_get_temp_dir() . '/yap-rehearsal-number-snapshot.json');
         $say("Rehearsing on real Twilio against {$config->baseUrl}");
+        foreach (RehearsalConfig::unmaskedSecrets() as $name) {
+            $note = sprintf('%s is shorter than %d characters, so the report does not mask it.', $name, RehearsalConfig::SHORTEST_MASKED);
+            $this->warn($note);
+            $rehearsal->notes[] = $note;
+        }
 
         $results = [];
         try {

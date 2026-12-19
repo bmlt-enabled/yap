@@ -4,6 +4,7 @@ use App\Constants\VolunteerType;
 use App\Rehearsal\Robot\Robot;
 use App\Rehearsal\Telephony\MessageInfo;
 use App\Rehearsal\Telephony\Telephony;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Tests\Fakes\Rehearsal\FakeRehearsalWorld;
@@ -976,6 +977,56 @@ test('admin-ui: the browser spec is a row of the report, and its output folder i
         ->and(file_get_contents($this->reportDir . '/admin-ui-junit.xml'))->toContain('the admin signs in');
     $output = substr((string) collect($ran->command)->first(fn ($arg) => str_starts_with($arg, '--output=')), strlen('--output='));
     expect(is_dir(dirname($output)))->toBeFalse();
+});
+
+test('admin-ui: under rehearse.sh, the output folder is inside its work folder, which its teardown deletes', function () {
+    $work = sys_get_temp_dir() . '/yap-rehearsal-work-' . uniqid();
+    mkdir($work);
+    putenv("REHEARSAL_WORK_DIR={$work}");
+    try {
+        fakeStaging();
+        fakePlaywright(R_JUNIT_PASS, 0, $ran);
+
+        runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]);
+
+        $output = substr((string) collect($ran->command)->first(fn ($arg) => str_starts_with($arg, '--output=')), strlen('--output='));
+        expect($output)->toStartWith("{$work}/yap-rehearsal-admin-ui-")
+            ->and(glob("{$work}/*"))->toBe([]);
+    } finally {
+        putenv('REHEARSAL_WORK_DIR');
+        File::deleteDirectory($work);
+    }
+});
+
+test('a secret too short to mask is named, on the console and in the report\'s notes', function () {
+    putenv('REHEARSAL_BMLT_PASSWORD=abc12');
+    try {
+        fakeStaging();
+        fakePlaywright(R_JUNIT_PASS, 0);
+
+        $this->artisan('yap:rehearse', ['scenarios' => ['admin-ui'], '--no-retry' => true, '--report-dir' => $this->reportDir, '--snapshot' => $this->snapshot])
+            ->expectsOutputToContain('REHEARSAL_BMLT_PASSWORD is shorter than 6 characters, so the report does not mask it.')
+            ->run();
+
+        expect(rehearsalReport())->toContain('REHEARSAL_BMLT_PASSWORD is shorter than 6 characters');
+    } finally {
+        putenv('REHEARSAL_BMLT_PASSWORD');
+    }
+});
+
+test('the reserved ngrok host is masked in the report, its Staging line included', function () {
+    putenv('NGROK_DOMAIN=https://staging.ngrok.test/');
+    try {
+        fakeStaging();
+        fakePlaywright(R_JUNIT_PASS, 0);
+
+        runRehearsal(['scenarios' => ['admin-ui'], '--no-retry' => true]);
+
+        expect(rehearsalReport())->toContain('- **Staging:** [staging host]')
+            ->not->toContain('staging.ngrok.test');
+    } finally {
+        putenv('NGROK_DOMAIN');
+    }
 });
 
 test('admin-ui: a failed browser test fails the row, the verdict and the exit code together', function () {
