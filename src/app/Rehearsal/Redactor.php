@@ -7,7 +7,9 @@ namespace App\Rehearsal;
  * writes: each of its own numbers becomes its role ("[helpline]"), any other
  * phone number becomes "[other number]", and the account
  * SID and every secret the staging install is given (auth token, robot
- * token, passwords, Google Maps key, ngrok token) are masked.
+ * token, passwords, Google Maps key, ngrok token) are masked, as is the
+ * reserved ngrok host (NGROK_DOMAIN). A secret shorter than
+ * RehearsalConfig::SHORTEST_MASKED characters is not: yap:rehearse says so.
  */
 class Redactor
 {
@@ -31,9 +33,12 @@ class Redactor
             }
         }
         foreach ([$config->authToken, $config->robotToken, $config->adminPassword, $config->bmltPassword, ...$config->otherSecrets] as $secret) {
-            if (strlen($secret) >= 6) {
+            if (strlen($secret) >= RehearsalConfig::SHORTEST_MASKED) {
                 $this->replacements[$secret] = '[secret]';
             }
+        }
+        if ($config->stagingHost !== '') {
+            $this->replacements[$config->stagingHost] = '[staging host]';
         }
         if ($config->accountSid !== '') {
             $this->replacements[$config->accountSid] = 'AC[account]';

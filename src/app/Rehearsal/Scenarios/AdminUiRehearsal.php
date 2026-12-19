@@ -49,7 +49,10 @@ class AdminUiRehearsal extends BaseRehearsalScenario
     public function run(Rehearsal $rehearsal, Outcome $outcome): void
     {
         $config = $rehearsal->config;
-        $work = sys_get_temp_dir() . '/yap-rehearsal-admin-ui-' . bin2hex(random_bytes(6));
+        // Under rehearse.sh's work folder when it runs us, which its teardown
+        // deletes even when a signal stops this command before the finally.
+        $parent = rtrim((string) (getenv('REHEARSAL_WORK_DIR') ?: sys_get_temp_dir()), '/');
+        $work = $parent . '/yap-rehearsal-admin-ui-' . bin2hex(random_bytes(6));
         File::ensureDirectoryExists($work, 0700);
         $junit = "{$work}/junit.xml";
         try {

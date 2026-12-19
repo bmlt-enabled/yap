@@ -38,7 +38,7 @@ The caller and both volunteers are real Twilio numbers answered by a small robot
 - **No-answer and ringing are simulated.** A volunteer that should not answer rejects with `<Reject reason="busy"/>`. "Rings, then answers" waits before replying.
 - **Every request needs a token.** It is a random token generated each run. Without it the robot answers 403.
 
-Checks compare transcripts with fuzzy keywords, so speech recognition noise doesn't fail a row. Every check also has hard evidence where one exists: Twilio's call and message logs, yap's call records and voicemail list, the email in Mailpit, and System Health.
+Checks compare transcripts with fuzzy keywords, so speech recognition noise doesn't fail a row. That includes compound words heard joined or split ("dialback" or "dial back", "helpline" or "help line"), for the checks that something was heard and the checks that it wasn't. Every check also has hard evidence where one exists: Twilio's call and message logs, yap's call records and voicemail list, the email in Mailpit, and System Health.
 
 ## What each row checks
 
@@ -143,7 +143,7 @@ It runs in the `rehearsal` environment. Give that environment these secrets (the
 
 `REHEARSAL_TWILIO_ACCOUNT_SID`, `REHEARSAL_TWILIO_AUTH_TOKEN`, `REHEARSAL_HELPLINE_NUMBER`, `REHEARSAL_CALLER_NUMBER`, `REHEARSAL_VOLUNTEER_MALE_NUMBER`, `REHEARSAL_VOLUNTEER_FEMALE_NUMBER`, `REHEARSAL_PROTECTED_NUMBERS`, `REHEARSAL_GOOGLE_MAPS_API_KEY`, `REHEARSAL_BMLT_USERNAME`, `REHEARSAL_BMLT_PASSWORD`, `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`.
 
-Restrict the environment to protected branches or to required reviewers. The workflow can place calls on the account.
+Restrict the environment to protected branches or to required reviewers. The workflow can place calls on the account. The secrets are set only on the steps that run the rehearsal and restore the numbers, so installing dependencies (`npm ci` and its install scripts) never sees them.
 
 ## The report
 
@@ -159,8 +159,11 @@ Everything is redacted before it is written:
 - The rehearsal's numbers become their role (`[helpline]`, `[volunteerFemale]` …), and any other phone number becomes `[other number]`. System Health's Twilio checks can name another number on the account, such as a live helpline's.
 - The account SID becomes `AC[account]`.
 - Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the BMLT login, the Google Maps key (yap puts it in request URLs, which end up in error messages; in upgrade mode, the key the install actually uses) and the ngrok token.
+- The reserved ngrok host (`NGROK_DOMAIN`) becomes `[staging host]`, the report's "Staging" line included.
 
-Playwright's own output never reaches the report. For every failed test it writes `error-context.md`, a snapshot of the page, which can hold what was typed into the sign-in form (passwords included) and the call records' phone numbers. The `admin-ui` row keeps that output in a temporary folder that it always deletes, and puts only the redacted JUnit file in the report. Screenshots and traces are off unless `REHEARSAL_SCREENSHOTS` is set. The admin spec also empties the password field when a sign-in fails.
+A secret shorter than 6 characters is not masked, because masking it would also mask ordinary words and numbers. yap:rehearse says which ones are that short, on the console and in the report's notes. A short BMLT password is the likely one: use a longer one for the rehearsal's BMLT account.
+
+Playwright's own output never reaches the report. For every failed test it writes `error-context.md`, a snapshot of the page, which can hold what was typed into the sign-in form (passwords included) and the call records' phone numbers. The `admin-ui` row keeps that output in a temporary folder that it deletes when the row ends, and puts only the redacted JUnit file in the report. Under `rehearse.sh` that folder is inside the run's work folder, and the script's teardown deletes it too, so a run stopped during the row (Ctrl-C, a cancelled job) doesn't leave it behind, even with `--keep`. Run `yap:rehearse` on its own and stop it during the row, and the folder may stay in the system temp folder. Screenshots and traces are off unless `REHEARSAL_SCREENSHOTS` is set. The admin spec also empties the password field when a sign-in fails.
 
 ## Cost
 
@@ -200,7 +203,7 @@ The staging container:
 
    The tables stay, upgraded. Only their rows go. The test fails on any table in yap's schema that the script doesn't list as cleared, locked or kept, so a new table has to be classified.
 
-The old `config.php`'s settings that change the call or SMS flow are reset to yap's defaults in step 5: the language and language menu, greetings and other language-prefixed prompts, the digit maps, speech input, province lookup, readings, search and result settings, SMS options and a fixed service body. The rows follow yap's default menu, and a copy's own menu would make them wait for prompts that never come. The install row and the report's notes list what was reset, so the rows don't cover the copy's own menu.
+The old `config.php`'s settings that change the call or SMS flow are reset to yap's defaults in step 5: the language and language menu, greetings and other language-prefixed prompts, the digit maps, speech input, province lookup, readings, search and result settings, SMS options, the time format and other result text settings, the blocklist, phone number validation, BMLT sign-in (`bmlt_auth`) and a fixed service body. The rows follow yap's default menu, and a copy's own menu would make them wait for prompts that never come. The install row and the report's notes list what was reset, so the rows don't cover the copy's own menu. Every yap setting is in one of `write-config.php`'s lists (rehearsal's own, dropped, reset, or kept, such as the title and the web widgets' settings), and a test fails when a new setting is in none of them.
 
 Then the rows run as usual, against the rehearsal's own service body. `yap:rehearse` refuses to point any number at an upgraded copy that step 8 hasn't cleared.
 

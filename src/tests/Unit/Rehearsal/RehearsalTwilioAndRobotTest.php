@@ -324,6 +324,34 @@ describe('the rehearsal robot', function () {
 });
 
 describe('write-config.php', function () {
+    test('classifies every yap setting: forced, dropped, reset or kept', function () {
+        require_once __DIR__ . '/../../../../docker/rehearsal/write-config.php';
+        $allowlist = (new ReflectionProperty(\App\Services\SettingsService::class, 'allowlist'))
+            ->getDefaultValue();
+        $lists = [
+            'forced' => array_values(YAP_REHEARSAL_CONFIG_FORCED),
+            'dropped' => YAP_REHEARSAL_CONFIG_DROPPED,
+            'reset' => YAP_REHEARSAL_CONFIG_RESET,
+            'kept' => YAP_REHEARSAL_CONFIG_KEPT,
+            // From the rehearsal's environment, or kept from the old install.
+            'defaults' => array_values(array_diff(YAP_REHEARSAL_CONFIG_DEFAULTS, YAP_REHEARSAL_CONFIG_DROPPED)),
+        ];
+
+        $unclassified = [];
+        $twice = [];
+        foreach (array_keys($allowlist) as $setting) {
+            $in = array_keys(array_filter($lists, fn (array $list) => in_array($setting, $list, true)));
+            if ($in === []) {
+                $unclassified[] = $setting;
+            } elseif (count($in) > 1) {
+                $twice[$setting] = $in;
+            }
+        }
+
+        expect($unclassified)->toBe([], 'Add each new setting to one of write-config.php\'s lists: reset it if it changes what a caller or texter hears, presses or receives')
+            ->and($twice)->toBe([]);
+    });
+
     test('an upgraded copy keeps its settings but not what dials, texts or logs in somewhere real', function () {
         $dir = sys_get_temp_dir() . '/rehearsal-config-' . uniqid();
         mkdir($dir);
@@ -341,6 +369,9 @@ describe('write-config.php', function () {
             'static $en_US_greeting = "https://production.example/greeting.mp3";',
             'static $digit_map_search_type = ["1" => 2, "2" => 1];',
             'static $language = "en-US";',
+            'static $time_format = "H:i";',
+            'static $bmlt_auth = false;',
+            'static $webchat_enabled = true;',
             'static $google_maps_api_key = "production-key";',
         ]));
         $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key', 'PATH' => getenv('PATH'),
@@ -363,10 +394,11 @@ describe('write-config.php', function () {
             'bmlt_root_server' => 'https://rehearsal.example/main_server',
             'twilio_account_sid' => 'ACrehearsal',
             'google_maps_api_key' => 'rehearsal-key',
+            'webchat_enabled' => true,
         ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'numeric_contact', 'bmlt_username'])
             // The rows follow yap's default menu: the copy's own is reset, and listed.
-            ->not->toHaveKeys(['language', 'language_selections', 'en_US_greeting', 'digit_map_search_type'])
-            ->and($reset)->toBe(['language_selections', 'en_US_greeting', 'digit_map_search_type', 'language'])
+            ->not->toHaveKeys(['language', 'language_selections', 'en_US_greeting', 'digit_map_search_type', 'time_format', 'bmlt_auth'])
+            ->and($reset)->toBe(['language_selections', 'en_US_greeting', 'digit_map_search_type', 'language', 'time_format', 'bmlt_auth'])
             ->and($log)->toContain("rehearsal: reset language_selections to yap's default")
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
@@ -381,13 +413,14 @@ describe('rehearse.sh and docker-compose.yml', function () {
             'PATH' => getenv('PATH'),
             'REHEARSAL_HELPLINE_NUMBER' => '+15550000001',
             'REHEARSAL_TWILIO_AUTH_TOKEN' => 'auth-token-abcdef',
+            'NGROK_DOMAIN' => 'https://rehearsal.ngrok.app',
         ]);
-        fwrite($pipes[0], "GET /index.php?Called=%2B15550000001&Caller=%2B19195550123&caller_number=%2b447700900123 token auth-token-abcdef\n");
+        fwrite($pipes[0], "GET /index.php?Called=%2B15550000001&Caller=%2B19195550123&caller_number=%2b447700900123 token auth-token-abcdef host rehearsal.ngrok.app\n");
         fclose($pipes[0]);
         $out = stream_get_contents($pipes[1]);
         $err = stream_get_contents($pipes[2]);
         expect(proc_close($process))->toBe(0, $err)
-            ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret]\n");
+            ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret] host [staging host]\n");
     });
 
     test('--down stubs every variable docker-compose.yml requires, so it works in a fresh shell', function () {

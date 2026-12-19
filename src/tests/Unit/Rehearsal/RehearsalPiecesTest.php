@@ -122,6 +122,12 @@ describe('Transcript', function () {
         'words out of order' => ['for meetings, search', 'search for meetings', true],
         'accents' => ['Ingrese su código postal. Más reuniones', 'codigo postal mas', true],
         'accents in the phrase' => ['ingrese su codigo postal', 'código postal', true],
+        'a compound word heard split' => ['please enter the dial back pin followed by the pound sign', 'dialback pin', true],
+        'a compound word heard split, whole phrase' => ['you have a call from the help line press 1 to accept', 'you have a call from the helpline', true],
+        'a split phrase heard joined' => ['please enter the dialback pin', 'dial back pin', true],
+        'a compound word split, still missing a word' => ['please enter the dial back code', 'dialback pin', false],
+        'two words of the phrase heard as one' => ['someone will call', 'some one call', true],
+        'part of a word is not the word' => ['someone will call you', 'one', false],
         'missing word' => ['press two to search', 'search for meetings', false],
         'nothing heard' => ['', 'anything', false],
     ]);
@@ -164,6 +170,24 @@ describe('Redactor', function () {
 
         expect((new Redactor($config))->redact('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=AIzaSyRehearsalKey123 failed; ngrok ngrok-token-456789'))
             ->toBe('GET https://maps.googleapis.com/maps/api/geocode/json?address=14456&key=[secret] failed; ngrok [secret]');
+    });
+
+    test('masks the reserved ngrok host, and leaves a secret too short to mask', function () {
+        $config = new RehearsalConfig(bmltPassword: 'abc12', stagingHost: 'rehearsal.ngrok.app');
+
+        expect((new Redactor($config))->redact('POST https://rehearsal.ngrok.app/index.php as abc12'))
+            ->toBe('POST https://[staging host]/index.php as abc12');
+    });
+
+    test('names each secret set but too short to mask', function () {
+        putenv('REHEARSAL_BMLT_PASSWORD=abc12');
+        putenv('REHEARSAL_ADMIN_PASSWORD=long-enough');
+        try {
+            expect(RehearsalConfig::unmaskedSecrets())->toBe(['REHEARSAL_BMLT_PASSWORD']);
+        } finally {
+            putenv('REHEARSAL_BMLT_PASSWORD');
+            putenv('REHEARSAL_ADMIN_PASSWORD');
+        }
     });
 
     test('masks any other phone number, but not SIDs, conference names or times', function () {
