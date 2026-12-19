@@ -49,5 +49,15 @@ class InstallRehearsal extends BaseRehearsalScenario
             ));
         }
         $outcome->check("{$mode}: {$install['detail']}");
+
+        $reset = array_values(array_filter((array) ($install['reset_settings'] ?? []), 'is_string'));
+        if ($reset !== []) {
+            $note = sprintf(
+                'The copy\'s own call and SMS flow settings were reset to yap\'s defaults, which the rows follow, so the rows do not cover its own menu: %s.',
+                implode(', ', $reset),
+            );
+            $outcome->note($note);
+            $rehearsal->notes[] = $note;
+        }
     }
 }

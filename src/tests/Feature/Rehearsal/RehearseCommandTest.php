@@ -674,25 +674,28 @@ test('random rollover that never dials volunteer 1 first is incomplete, not a pa
         ->toContain('linear: volunteer 1 rejected');
 });
 
-test('a search that finds no meetings says so, instead of timing out', function () {
+test('a search that finds no meetings says so, instead of timing out', function (string $said, string $expected) {
     fakeStaging();
     $world = $this->world;
     $world->onPlace(fn (string $sid) => $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.'));
-    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, $said) {
         if (str_contains($twiml, 'digits="2"') && !str_contains($world->transcriptOf($sid), 'zip code')) {
             $world->heard($sid, 'Press one to search by city or county. Press two to search by zip code.');
         } elseif (str_contains($twiml, 'digits="2"')) {
             $world->heard($sid, 'Please enter your five digit zip code.');
         } elseif (str_contains($twiml, 'digits="14456"')) {
-            $world->heard($sid, 'Searching meeting information for 1 4 4 5 6. No results found.');
+            $world->heard($sid, "Searching meeting information for 1 4 4 5 6. {$said}");
         }
     });
 
     expect(runRehearsal(['scenarios' => ['meeting-search'], '--no-retry' => true]))->toBe(1);
 
-    expect(rehearsalReport())->toContain('The search for 14456 found no meetings. Pick a REHEARSAL_ZIP')
+    expect(rehearsalReport())->toContain($expected)
         ->not->toContain('Timed out');
-});
+})->with([
+    'none near the zip' => ['No results found.', 'The search for 14456 found no meetings. Pick a REHEARSAL_ZIP'],
+    'none left today' => ['There are no other meetings for today.... Please try again.', 'The search for 14456 found meetings, but none left today.'],
+]);
 
 // --- every call scenario, scripted the way yap answers ------------------------
 

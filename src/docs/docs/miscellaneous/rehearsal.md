@@ -91,9 +91,10 @@ The harness only ever changes the four numbers it is given, and only these field
 The snapshot is deleted only once a restore has succeeded, including a restore by hand. While one is left over, the next run refuses to start. If a snapshot is lost anyway (a CI runner that died, or a local run overlapping a CI run), the numbers are still recognizable. The harness points the robot numbers at `/__rehearsal/` before it changes the helpline, and restores them after it. So while any number is changed, at least one still points at the robot. The next run refuses to take a URL with `/__rehearsal/` in it as a number's original. Set the numbers back by hand in the Twilio console, and it runs again. To restore by hand:
 
 ```bash
-cd src
-php artisan yap:rehearse --restore-numbers=/path/to/number-snapshot.json
+docker/rehearsal/rehearse.sh --restore
 ```
+
+It reads the Twilio credentials from the same env file as a run, and restores from `REHEARSAL_SNAPSHOT` (or the default path). `php artisan yap:rehearse --restore-numbers=<snapshot>` from `src/` does the same, but only with `REHEARSAL_TWILIO_ACCOUNT_SID` and `REHEARSAL_TWILIO_AUTH_TOKEN` set in that shell.
 
 Locally the snapshot is `docker/rehearsal/.work/number-snapshot.json` (set `REHEARSAL_SNAPSHOT` to move it). In CI it is in the runner's temp folder, and it is never uploaded. When a restore fails, `rehearse.sh` prints the path.
 
@@ -184,20 +185,22 @@ The staging container:
 
 1. unpacks the old code
 2. restores the dump into its own MariaDB 10.6. MySQL 8's `utf8mb4_0900_ai_ci` collation, which MariaDB before 11.4 doesn't know, is rewritten to `utf8mb4_unicode_ci`, as the repository's own upgrade test does.
-3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) are cleared too. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
+3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) and signed-in web sessions are cleared too. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
 4. replaces the code with the release
-5. writes `config.php` from the old one, minus anything that reaches a real person or account:
+5. writes `config.php` from the old one, minus anything that reaches a real person or account, and with the call and SMS flow settings reset (see below):
    - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
    - settings that dial or text numbers of their own are dropped: fallbacks, custom extensions, the Twilio API key and TwiML app, and any other setting whose value holds a phone number
 6. starts the release, whose first request upgrades the copied database
 7. runs System Health's one-time database upgrade
-8. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.sh`):
+8. clears what in the upgraded database could reach someone real (`docker/rehearsal/sanitize.php`, which a test runs against yap's current schema):
    - every service body's call handling, volunteers, groups and setting overrides (including per-service-body Twilio credentials)
    - call records (dialback rings a caller found by PIN there)
-   - conference participants, chat sessions and alerts
+   - conference participants, chat sessions, alerts and recorded webhook failures
    - again, every real account's password, its API tokens, and the dialback PINs
 
-   The tables stay, upgraded. Only their rows go.
+   The tables stay, upgraded. Only their rows go. The test fails on any table in yap's schema that the script doesn't list as cleared, locked or kept, so a new table has to be classified.
+
+The old `config.php`'s settings that change the call or SMS flow are reset to yap's defaults in step 5: the language and language menu, greetings and other language-prefixed prompts, the digit maps, speech input, province lookup, readings, search and result settings, SMS options and a fixed service body. The rows follow yap's default menu, and a copy's own menu would make them wait for prompts that never come. The install row and the report's notes list what was reset, so the rows don't cover the copy's own menu.
 
 Then the rows run as usual, against the rehearsal's own service body. `yap:rehearse` refuses to point any number at an upgraded copy that step 8 hasn't cleared.
 

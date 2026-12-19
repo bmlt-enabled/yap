@@ -57,7 +57,8 @@ if [ ! -f "$DOCROOT/index.php" ]; then
         # Before Apache serves anything (ngrok makes it public): no real
         # account can sign in. The rest is cleared once the copy is upgraded.
         yap-rehearsal-sanitize --credentials
-        php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php" "$old_config"
+        YAP_REHEARSAL_CONFIG_RESET_FILE="$YAP_REHEARSAL_ROBOT_DIR/config-reset.json" \
+            php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php" "$old_config"
         rm -rf "$old"
     else
         php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php"
@@ -111,8 +112,12 @@ if [ "$first_status" != "200" ]; then
     fi
 fi
 echo "rehearsal: first request: $detail${workaround:+; $workaround}"
-php -r 'echo json_encode(["ok" => $argv[1] === "true", "mode" => $argv[2], "detail" => $argv[3], "workaround" => $argv[4]], JSON_UNESCAPED_SLASHES);' \
-    "$install_ok" "$( [ "${REHEARSAL_UPGRADE:-0}" = "1" ] && echo upgrade || echo fresh )" "$detail" "$workaround" \
+# reset_settings: the old config.php's call-flow settings write-config.php
+# put back to yap's defaults (upgrade mode), for the report.
+php -r '
+    $reset = is_file($argv[5]) ? (json_decode((string) file_get_contents($argv[5]), true) ?: []) : [];
+    echo json_encode(["ok" => $argv[1] === "true", "mode" => $argv[2], "detail" => $argv[3], "workaround" => $argv[4], "reset_settings" => $reset], JSON_UNESCAPED_SLASHES);
+' "$install_ok" "$( [ "${REHEARSAL_UPGRADE:-0}" = "1" ] && echo upgrade || echo fresh )" "$detail" "$workaround" "$YAP_REHEARSAL_ROBOT_DIR/config-reset.json" \
     > "$YAP_REHEARSAL_ROBOT_DIR/install.json"
 chown www-data:www-data "$YAP_REHEARSAL_ROBOT_DIR/install.json"
 

@@ -2,6 +2,8 @@
 
 namespace App\Rehearsal;
 
+use Illuminate\Support\Str;
+
 /**
  * Fuzzy matching of what speech recognition says a leg heard against the
  * prompts yap is expected to play. Speech recognition is noisy, so a phrase
@@ -16,9 +18,9 @@ class Transcript
 
     public static function normalize(string $text): string
     {
-        $text = mb_strtolower($text);
-        $ascii = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
-        $text = $ascii === false ? $text : $ascii;
+        // Str::ascii, not iconv: iconv's transliteration depends on the
+        // platform (macOS turns "ó" into "'o", splitting the word).
+        $text = Str::ascii(mb_strtolower($text));
         // "press 2" and "press two" are the same prompt.
         $text = preg_replace_callback('/\d/', fn ($m) => ' ' . self::DIGITS[$m[0]] . ' ', $text);
         $text = preg_replace('/[^a-z ]+/', ' ', $text);
