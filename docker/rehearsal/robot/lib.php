@@ -18,7 +18,8 @@
  * - action=reset: empty the log.
  * - action=install: how the staging install's first request went, written by
  *   entrypoint.sh.
- * - action=tone: a one-second tone (WAV), a playable custom-extensions greeting.
+ * - action=tone: a one-second tone (WAV), a playable custom-extensions greeting;
+ *   each fetch is logged, so the rehearsal sees the greeting was played.
  *
  * Every action needs ?token= equal to YAP_REHEARSAL_ROBOT_TOKEN.
  */
@@ -140,6 +141,8 @@ function eventFor(string $action, array $query, array $params, float $now): ?arr
             'from' => (string) ($params['From'] ?? ''),
             'to' => (string) ($params['To'] ?? ''),
         ],
+        // Twilio fetched the custom-extensions greeting.
+        'tone' => $base + ['type' => 'tone'],
         default => null,
     };
 }

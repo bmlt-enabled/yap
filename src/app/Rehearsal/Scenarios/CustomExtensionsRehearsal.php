@@ -46,6 +46,13 @@ class CustomExtensionsRehearsal extends BaseRehearsalScenario
         // tone, nothing to transcribe) plays, so key the extension right away.
         $caller->press(self::MENU_DIGIT . 'wwww' . self::EXTENSION . '#');
 
+        $rehearsal->waitFor('Twilio to fetch the custom extensions greeting', 30, function () use ($rehearsal, $mark) {
+            $rehearsal->refresh();
+
+            return $rehearsal->events('tone', $mark)[0] ?? null;
+        });
+        $outcome->check('the custom extensions greeting played (Twilio fetched it from the robot)');
+
         $ring = $rehearsal->waitForRobotCall('volunteerFemale', $mark);
         $this->expectCalledFromHelpline($rehearsal, $ring);
         $outcome->check(sprintf('menu %s, extension %s → yap rang %s from the helpline', self::MENU_DIGIT, self::EXTENSION, $ring->to));

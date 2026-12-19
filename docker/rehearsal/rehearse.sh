@@ -22,6 +22,8 @@
 #   --report-dir <dir>        where results go (default: ./rehearsal-<timestamp>)
 #   --no-admin-ui             skip the Playwright admin spec
 #   --keep                    leave the environment running afterwards
+#   --down                    tear down what --keep left (containers, volumes
+#                             and work folders), then exit
 #
 # Secrets and numbers come from the environment, or from the file named by
 # REHEARSAL_ENV_FILE (default ~/.yap-rehearsal.env). See rehearsal.env.example
@@ -47,6 +49,7 @@ UPGRADE_DUMP=""
 REPORT_DIR=""
 ADMIN_UI=1
 KEEP=0
+DOWN=0
 REHEARSE_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -56,16 +59,44 @@ while [[ $# -gt 0 ]]; do
         --no-admin-ui) ADMIN_UI=0; shift ;;
         --keep) KEEP=1; shift ;;
         --) shift; REHEARSE_ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+        --down) DOWN=1; shift ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "rehearse.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
+
+WORK_ROOT="${RUNNER_TEMP:-$HERE/.work}"
+WORK=""
+# Remove what an earlier run left with --keep: the containers and volumes
+# (after --upgrade, a real install's database) and the work folders (the
+# release zip and, after --upgrade, the real install's dump and code). Never
+# the numbers' snapshot. Compose resolves every variable docker-compose.yml
+# requires even to stop it, and down needs none of their values, so they are
+# stubbed: the command works in a fresh shell.
+tear_down_kept() {
+    REHEARSAL_RELEASE_ZIP=/dev/null REHEARSAL_ROBOT_TOKEN=- REHEARSAL_ADMIN_USERNAME=- REHEARSAL_ADMIN_PASSWORD=- \
+        REHEARSAL_TWILIO_ACCOUNT_SID=- REHEARSAL_TWILIO_AUTH_TOKEN=- NGROK_AUTHTOKEN=- \
+        "${COMPOSE[@]}" down -v --remove-orphans
+    local kept
+    for kept in "$WORK_ROOT"/yap-rehearsal.*; do
+        if [[ -d "$kept" && "$kept" != "$WORK" ]]; then
+            rm -rf "$kept"
+            echo "rehearse.sh: removed $kept"
+        fi
+    done
+}
+if [[ "$DOWN" == "1" ]]; then
+    tear_down_kept
+    echo "rehearse.sh: torn down"
+    exit 0
+fi
+
 [[ -n "$RELEASE" ]] || { echo "rehearse.sh: say what to rehearse: --release <tag|url|zip>" >&2; exit 2; }
 
 # Docker on macOS (Docker Desktop, colima) only shares folders under $HOME, so
 # the zip and the upgrade files are staged next to this script, not in $TMPDIR.
-mkdir -p "${RUNNER_TEMP:-$HERE/.work}"
-WORK="$(mktemp -d "${RUNNER_TEMP:-$HERE/.work}/yap-rehearsal.XXXXXX")"
+mkdir -p "$WORK_ROOT"
+WORK="$(mktemp -d "$WORK_ROOT/yap-rehearsal.XXXXXX")"
 REPORT_DIR="${REPORT_DIR:-$PWD/rehearsal-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$REPORT_DIR"
 REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
@@ -181,7 +212,11 @@ teardown() {
     "${COMPOSE[@]}" logs --no-color yap 2>&1 | redact > "$REPORT_DIR/staging-apache.log"
     "${COMPOSE[@]}" exec -T yap sh -c 'cat storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"
     if [[ "$KEEP" == "1" ]]; then
-        echo "== left running (--keep): $LOCAL_URL, tear down with: ${COMPOSE[*]} down -v"
+        echo "== left running (--keep): $LOCAL_URL${PUBLIC_URL:+, and publicly at $PUBLIC_URL}"
+        local kept="the release zip"
+        [[ -n "$UPGRADE_CODE" ]] && kept="$kept, and the real install's database dump and code"
+        echo "   $WORK keeps $kept."
+        echo "   Tear it all down with: $0 --down"
     else
         "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
         rm -rf "$WORK"
@@ -212,7 +247,7 @@ in_background() {
 
 # --- start the staging environment --------------------------------------------
 echo "== starting the staging environment ($LABEL)"
-"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+tear_down_kept 2>/dev/null || true
 "${COMPOSE[@]}" up -d --build
 
 echo "== waiting for the install"

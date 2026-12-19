@@ -5,7 +5,8 @@ namespace App\Rehearsal\Robot;
 /**
  * One line of the robot's log: a call to a robot number ("call"), an SMS to
  * one ("sms"), a transcribed utterance ("transcript"), a transcription
- * lifecycle event, or a call status callback ("status").
+ * lifecycle event, a call status callback ("status"), or a fetch of the
+ * custom-extensions greeting ("tone").
  */
 class RobotEvent
 {

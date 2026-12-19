@@ -64,8 +64,8 @@ class VoicemailNotificationsRehearsal extends BaseRehearsalScenario
         $outcome->check('volunteer rejected → caller sent to voicemail ("please leave a message after the tone")');
         $caller->sayThenHangUp(self::MESSAGE);
         $caller->waitOver(60, 'the voicemail to be recorded and the call to end');
-        $rehearsal->voicemailCallSid = $rehearsal->trackHelplineLeg($caller);
-        $outcome->evidence('helpline leg (voicemail)', (string) $rehearsal->voicemailCallSid);
+        // Without it, admin-voicemail finds the newest voicemail from the caller.
+        $rehearsal->voicemailCallSid = $this->track($rehearsal, $outcome, $caller, 'helpline leg (voicemail)');
 
         $link = $this->expectLink($this->waitForMediaText($rehearsal, $config->volunteerMale, $since), 'the primary contact SMS');
         $responderLink = $this->expectLink($this->waitForMediaText($rehearsal, $config->volunteerFemale, $since), 'the responder SMS');

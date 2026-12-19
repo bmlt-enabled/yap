@@ -98,16 +98,18 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
      * Remember the helpline leg yap answered, for the reports row. A leg
      * Twilio's log doesn't show is noted here and left unchecked there.
      */
-    protected function track(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call, string $label = 'helpline leg'): void
+    protected function track(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call, string $label = 'helpline leg'): ?string
     {
         $sid = $rehearsal->trackHelplineLeg($call);
         if ($sid !== null) {
             $outcome->evidence($label, $sid);
 
-            return;
+            return $sid;
         }
         $rehearsal->untrackedCalls[] = "{$this->name()}: {$label} ({$call->sid})";
         $outcome->note("Twilio's call log did not show the {$label} of call {$call->sid}, so admin-reports cannot look for it.");
+
+        return null;
     }
 
     /**
