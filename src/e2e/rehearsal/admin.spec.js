@@ -49,7 +49,7 @@ test.describe('Rehearsal: admin UI', () => {
   test('System Health is healthy', async ({ page }) => {
     await signIn(page, ADMIN);
     const advisor = page.waitForResponse((r) => r.url().includes('/api/v1/upgrade') && r.ok());
-    await page.getByRole('link', { name: 'System Health' }).click();
+    await page.getByRole('link', { name: 'System Health', exact: true }).click();
     await page.waitForURL('**/systemHealth');
     await advisor;
     await expect(page.locator('.MuiAlert-standardSuccess, .MuiAlert-filledSuccess, .MuiAlert-outlinedSuccess').first()).toBeVisible();

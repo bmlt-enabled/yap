@@ -31,12 +31,17 @@
 # Secrets and numbers come from the environment, or from the file named by
 # REHEARSAL_ENV_FILE (default ~/.yap-rehearsal.env). See rehearsal.env.example
 # and src/docs/docs/miscellaneous/rehearsal.md.
+#
+# Needs PHP 8.3+, Composer packages and, for the admin-ui row, Playwright in
+# src/. rehearse-in-docker.sh runs it with only Docker installed.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 SRC="$REPO_ROOT/src"
 COMPOSE=(docker compose -f "$HERE/docker-compose.yml")
+# What to tell the operator to run: rehearse-in-docker.sh when that started us.
+SELF="${REHEARSAL_COMMAND:-$0}"
 
 ENV_FILE="${REHEARSAL_ENV_FILE:-$HOME/.yap-rehearsal.env}"
 if [[ -f "$ENV_FILE" ]]; then
@@ -65,7 +70,7 @@ while [[ $# -gt 0 ]]; do
         --) shift; REHEARSE_ARGS=("$@"); break ;;
         --down) DOWN=1; shift ;;
         --restore) RESTORE=1; shift ;;
-        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
         *) echo "rehearse.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -118,6 +123,16 @@ if [[ "$RESTORE" == "1" ]]; then
 fi
 
 [[ -n "$RELEASE" ]] || { echo "rehearse.sh: say what to rehearse: --release <tag|url|zip>" >&2; exit 2; }
+# What docker-compose.yml cannot start staging without: say so before the
+# download. yap:rehearse checks the rest of the settings.
+missing=()
+for name in REHEARSAL_TWILIO_ACCOUNT_SID REHEARSAL_TWILIO_AUTH_TOKEN NGROK_AUTHTOKEN; do
+    [[ -n "${!name:-}" ]] || missing+=("$name")
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "rehearse.sh: not configured, so it started nothing. Set ${missing[*]} (see rehearsal.env.example)." >&2
+    exit 2
+fi
 
 # Docker on macOS (Docker Desktop, colima) only shares folders under $HOME, so
 # the zip and the upgrade files are staged next to this script, not in $TMPDIR.
@@ -134,7 +149,7 @@ mkdir -p "$REPORT_DIR"
 REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
 if [[ -e "$REHEARSAL_SNAPSHOT" ]]; then
     echo "rehearse.sh: an earlier run left the numbers' original configuration in $REHEARSAL_SNAPSHOT." >&2
-    echo "  Restore it first: $0 --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
+    echo "  Restore it first: $SELF --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
     rm -rf "$WORK"
     exit 1
 fi
@@ -184,8 +199,12 @@ if [[ -n "$UPGRADE_CODE" ]]; then
 fi
 
 YAP_PORT="${REHEARSAL_YAP_PORT:-8080}"
-LOCAL_URL="http://127.0.0.1:${YAP_PORT}"
-NGROK_API="http://127.0.0.1:${REHEARSAL_NGROK_API_PORT:-4040}"
+# Where this script reaches the ports docker-compose.yml publishes on the
+# host's loopback. rehearse-in-docker.sh sets it to host.docker.internal.
+LOCAL_HOST="${REHEARSAL_HOST:-127.0.0.1}"
+LOCAL_URL="http://${LOCAL_HOST}:${YAP_PORT}"
+NGROK_API="http://${LOCAL_HOST}:${REHEARSAL_NGROK_API_PORT:-4040}"
+MAILPIT_URL="http://${LOCAL_HOST}:${REHEARSAL_MAILPIT_PORT:-8025}"
 
 # Keep phone numbers and every secret out of anything saved: the report
 # directory is uploaded as an artifact of a public repository. The
@@ -228,7 +247,7 @@ restore_numbers() {
         rm -f "$REHEARSAL_SNAPSHOT"
     else
         echo "rehearse.sh: the numbers were NOT restored. Their original configuration is kept in $REHEARSAL_SNAPSHOT:" >&2
-        echo "  $0 --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
+        echo "  $SELF --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
         return 1
     fi
 }
@@ -245,11 +264,11 @@ teardown() {
     "${COMPOSE[@]}" logs --no-color yap 2>&1 | redact > "$REPORT_DIR/staging-apache.log"
     "${COMPOSE[@]}" exec -T yap sh -c 'cat storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"
     if [[ "$KEEP" == "1" ]]; then
-        echo "== left running (--keep): $LOCAL_URL${PUBLIC_URL:+, and publicly at $PUBLIC_URL}"
+        echo "== left running (--keep): http://127.0.0.1:${YAP_PORT}${PUBLIC_URL:+, and publicly at $PUBLIC_URL}"
         local kept="the release zip"
         [[ -n "$UPGRADE_CODE" ]] && kept="$kept, and the real install's database dump and code"
         echo "   $WORK keeps $kept."
-        echo "   Tear it all down with: $0 --down"
+        echo "   Tear it all down with: $SELF --down"
     else
         "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
         rm -rf "$WORK"
@@ -281,6 +300,15 @@ in_background() {
 # --- start the staging environment --------------------------------------------
 echo "== starting the staging environment ($LABEL)"
 tear_down_kept 2>/dev/null || true
+# With Docker in a VM (macOS), another program on a port does not always stop
+# Docker from publishing it there too, and this script would talk to the other.
+for port_of in "REHEARSAL_YAP_PORT $LOCAL_URL" "REHEARSAL_MAILPIT_PORT $MAILPIT_URL" "REHEARSAL_NGROK_API_PORT $NGROK_API"; do
+    if curl -s -o /dev/null --max-time 5 "${port_of#* }"; then
+        echo "rehearse.sh: something else already answers on port ${port_of##*:}. Stop it, or set ${port_of%% *} to a free port." >&2
+        KEEP=0 # nothing is running to keep
+        exit 1
+    fi
+done
 "${COMPOSE[@]}" up -d --build
 
 # Upgrade mode restores and migrates a real install's database first, which
@@ -321,7 +349,7 @@ export REHEARSAL_BASE_URL="$PUBLIC_URL"
 export REHEARSAL_ADMIN_URL="$LOCAL_URL"
 export REHEARSAL_ROBOT_URL="$PUBLIC_URL/__rehearsal/index.php"
 export REHEARSAL_ROBOT_POLL_URL="$LOCAL_URL/__rehearsal/index.php"
-export REHEARSAL_MAILPIT_URL="http://127.0.0.1:${REHEARSAL_MAILPIT_PORT:-8025}"
+export REHEARSAL_MAILPIT_URL="$MAILPIT_URL"
 
 # --- section 3: System Health's one-time database upgrade (#1709) -------------
 if [[ "${REHEARSAL_UPGRADE:-0}" == "1" ]]; then

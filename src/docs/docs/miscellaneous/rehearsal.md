@@ -106,18 +106,48 @@ You need an [ngrok](https://ngrok.com) account (`NGROK_AUTHTOKEN`). A static dom
 
 `REHEARSAL_GOOGLE_MAPS_API_KEY` is used for geocoding and time zones. System Health needs it to be green.
 
-## Running it locally
+## Running it in Docker
+
+This is the easiest way to run it locally: you need Docker and nothing else. `docker/rehearsal/rehearse-in-docker.sh` takes the same options as `rehearse.sh` and runs that script in a container that has PHP 8.3, Composer, Node, Playwright's Chromium and the Docker CLI (`docker/rehearsal/runner/Dockerfile`).
+
+1. Copy `docker/rehearsal/rehearsal.env.example` to `~/.yap-rehearsal.env`, **outside the repository**, and fill it in. Another path works too, through `REHEARSAL_ENV_FILE`.
+2. Run:
+
+   ```bash
+   docker/rehearsal/rehearse-in-docker.sh --release 5.0.0-beta7
+   ```
+
+**It is the same rehearsal.** Everything under test already runs in containers: yap from the release zip, MariaDB, Mailpit and ngrok, from the same `docker-compose.yml` either way. Twilio reaches staging through ngrok, and staging itself serves the robot phones. Only the driver moves into a container. It talks to the Twilio API, staging's admin API, Mailpit and ngrok's local API, and runs the same rows with the same checks. The `admin-ui` row's browser opens staging at `http://127.0.0.1`, as it does without Docker.
+
+What to know:
+
+- **The first run takes a few minutes.** It builds the image (about 3 GB) and installs yap's packages. Later runs reuse both. The image is rebuilt when its Dockerfile or the Playwright version in `src/package-lock.json` changes, and packages are reinstalled when a lock file changes. Old images stay until you remove them (`docker image ls yap-rehearsal-runner`).
+- **`src/vendor` is installed by the container, in your checkout.** It is plain PHP, so it works on the host too. `src/node_modules` is not portable, so the container keeps its own in a Docker volume and leaves yours alone.
+- **Docker must share the folders it uses**: the checkout, and any `--release` zip, `--upgrade` file, `--report-dir` or `REHEARSAL_SNAPSHOT` outside it. The script checks before it starts. It uses the current Docker context. To use another, set `DOCKER_CONTEXT` (`docker context ls` lists them).
+- **Ctrl-C works as usual**: the numbers are restored and staging is torn down. `docker stop yap-rehearsal-runner` does the same. Let it finish.
+- **The container can control Docker on your machine**, because it starts staging through the mounted Docker socket. That is as much access as `rehearse.sh` has when you run it yourself. The env file is mounted read-only.
+- **To run something else in the container**, use `--exec`. It starts in `src/`:
+
+  ```bash
+  docker/rehearsal/rehearse-in-docker.sh --exec php artisan yap:rehearse --list
+  ```
+
+Wherever this page says `docker/rehearsal/rehearse.sh`, such as for `--restore` and `--down`, `rehearse-in-docker.sh` works too.
+
+## Running it without the runner
 
 You need Docker, PHP 8.3+ with Composer dependencies installed in `src/`, and (for the `admin-ui` row) `npm ci` and `npx playwright install chromium` in `src/`. Without them that row is skipped and the run is not a pass, unless you pass `--no-admin-ui`.
 
-1. Copy `docker/rehearsal/rehearsal.env.example` to `~/.yap-rehearsal.env`, **outside the repository**, and fill it in. Another path works too, through `REHEARSAL_ENV_FILE`.
+1. Create the env file, as above.
 2. Run:
 
    ```bash
    docker/rehearsal/rehearse.sh --release 5.0.0-beta7
    ```
 
-Options:
+## Options
+
+They are the same with and without the runner:
 
 | Option | Effect |
 |---|---|
@@ -128,6 +158,8 @@ Options:
 | `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
 
 `php artisan yap:rehearse --list` lists the scenarios and the row each belongs to.
+
+Staging is published on this machine's ports 8080 (yap), 8025 (Mailpit) and 4040 (ngrok). If another program already answers on one, the rehearsal says so and stops. Set `REHEARSAL_YAP_PORT`, `REHEARSAL_MAILPIT_PORT` or `REHEARSAL_NGROK_API_PORT` to a free port. `REHEARSAL_HOST` is the name the driver reaches those ports by: `127.0.0.1`, or `host.docker.internal` when `rehearse-in-docker.sh` sets it.
 
 `REHEARSAL_STARTUP_TIMEOUT` sets how many seconds staging gets to come up: 240 by default, 1200 with `--upgrade`, which restores and migrates the copy's database first. A path given in `REHEARSAL_SNAPSHOT` may be relative; it is taken from the folder you run the script in.
 
