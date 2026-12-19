@@ -282,9 +282,9 @@ Then the rows run as usual, against the rehearsal's own service body. `yap:rehea
 
 ## Known findings
 
-- **5.0.0-beta7: a fresh zip install answers HTTP 500 on every request.** The error is `Table 'yap.migrations_v2' doesn't exist`. Before running any migration, the `DatabaseMigrations` middleware checks for pending destructive migrations, and that check reads the migrations table before anything has created it. Without `artisan` (which a zip install doesn't have), nothing creates it.
+- **Up to 5.0.0-beta8: a fresh zip install answers HTTP 500 on every request.** Fixed in the next beta ([#1724](https://github.com/bmlt-enabled/yap/issues/1724)). The error is `Table 'yap.migrations_v2' doesn't exist`. Before running any migration, the `DatabaseMigrations` middleware checked for pending destructive migrations, and that check read the migrations table before anything had created it. Without `artisan` (which a zip install doesn't have), nothing created it.
 
-  The rehearsal fails row 0 with the error from the log. It then creates the empty table, as `artisan migrate:install` would, and the other rows run against a schema that yap migrated itself.
+  On those betas the rehearsal fails row 0 with the error from the log. It then creates the empty table, as `artisan migrate:install` would, and the other rows run against a schema that yap migrated itself.
 
 ## Assumptions to verify on the first live run
 

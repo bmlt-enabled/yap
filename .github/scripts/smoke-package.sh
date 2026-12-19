@@ -12,10 +12,19 @@
 #   3. Requests through the HTTP kernel do not return a 500: once as a fresh
 #      install (no config.php, the installer page) and once with a minimal
 #      config.php so the request reaches the router and a controller.
+#   4. With SMOKE_DB_HOST set: the first request on an empty database creates
+#      the whole schema, without artisan (#1724).
 #
 # Runs against a scratch copy, so the package itself is never modified.
 #
 # usage: smoke-package.sh <package.zip | extracted-package-dir>
+#
+# Environment (check 4; skipped when SMOKE_DB_HOST is empty):
+#   SMOKE_DB_HOST      use 127.0.0.1, not localhost, for a TCP connection
+#   SMOKE_DB_PORT      default 3306
+#   SMOKE_DB_USER      default root
+#   SMOKE_DB_PASSWORD  default empty
+#   SMOKE_DB_NAME      default yap_smoke; must be empty, created when missing
 set -euo pipefail
 
 TARGET="${1:?usage: smoke-package.sh <package.zip | extracted-package-dir>}"
@@ -140,6 +149,10 @@ $expect = getenv("EXPECT");
 if ($status >= 500 || ($expect !== "" && !str_contains($body, $expect))) {
     fwrite(STDERR, "GET /ping returned HTTP {$status} from the packaged app"
         . ($expect !== "" ? " (expected body to contain \"{$expect}\")" : "") . "\n");
+    // The 500 page never says why, and the scratch copy is deleted on exit.
+    foreach (glob("storage/logs/*.log") as $log) {
+        fwrite(STDERR, implode(preg_grep("/\\.(ERROR|CRITICAL|EMERGENCY): /", file($log))));
+    }
     fwrite(STDERR, substr($body, 0, 4000) . "\n");
     exit(1);
 }
@@ -163,5 +176,60 @@ static $bmlt_username = "smoke-test";
 static $bmlt_password = "smoke-test";
 PHP
 http_probe "configured, routed to /ping" "PONG"
+
+# Configured install with an empty database, as the setup docs describe it:
+# nobody runs artisan, so the first request has to create the migrations table
+# and every other one (#1724).
+if [[ -n "${SMOKE_DB_HOST:-}" ]]; then
+    export SMOKE_DB_HOST
+    export SMOKE_DB_PORT="${SMOKE_DB_PORT:-3306}" SMOKE_DB_USER="${SMOKE_DB_USER:-root}"
+    export SMOKE_DB_PASSWORD="${SMOKE_DB_PASSWORD:-}" SMOKE_DB_NAME="${SMOKE_DB_NAME:-yap_smoke}"
+
+    cat >> config.php <<'PHP'
+static $mysql_hostname = getenv("SMOKE_DB_HOST");
+static $mysql_port = getenv("SMOKE_DB_PORT");
+static $mysql_username = getenv("SMOKE_DB_USER");
+static $mysql_password = getenv("SMOKE_DB_PASSWORD");
+static $mysql_database = getenv("SMOKE_DB_NAME");
+PHP
+
+    DB_CONNECT='
+$name = getenv("SMOKE_DB_NAME");
+$pdo = new PDO(
+    sprintf("mysql:host=%s;port=%s", getenv("SMOKE_DB_HOST"), getenv("SMOKE_DB_PORT")),
+    getenv("SMOKE_DB_USER"),
+    getenv("SMOKE_DB_PASSWORD"),
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+);
+$pdo->exec("CREATE DATABASE IF NOT EXISTS `{$name}`");
+$pdo->exec("USE `{$name}`");
+$tables = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
+'
+    php -d display_errors=stderr -r "$DB_CONNECT"'
+if ($tables !== []) {
+    fwrite(STDERR, "smoke-package.sh: database {$name} is not empty; refusing to use it\n");
+    exit(1);
+}
+'
+
+    http_probe "fresh install, first request on an empty database" "PONG"
+
+    php -d display_errors=stderr -r "$DB_CONNECT"'
+$expected = array_map(fn ($file) => basename($file, ".php"), glob("database/migrations/*.php"));
+$ran = in_array("migrations_v2", $tables, true)
+    ? $pdo->query("SELECT migration FROM migrations_v2")->fetchAll(PDO::FETCH_COLUMN)
+    : [];
+$missing = array_diff($expected, $ran);
+if ($expected === [] || $missing !== []) {
+    fwrite(STDERR, "The first request did not run every migration. Missing: " . implode(", ", $missing) . "\n");
+    exit(1);
+}
+echo "schema created: " . count($tables) . " tables, " . count($ran) . " migrations\n";
+'
+
+    http_probe "fresh install, second request" "PONG"
+else
+    echo "== skipped: first request on an empty database (SMOKE_DB_HOST is not set)"
+fi
 
 echo "Package smoke test passed"

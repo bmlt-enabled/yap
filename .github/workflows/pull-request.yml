@@ -152,12 +152,23 @@ jobs:
 
   package-smoke:
     # Builds the release zip and boots it (console + HTTP kernels) without the
-    # dev files the zip leaves out, e.g. composer.json (#1641, #1669).
+    # dev files the zip leaves out, e.g. composer.json (#1641, #1669). The
+    # first request on the empty database has to create the schema (#1724).
     runs-on: ubuntu-24.04
     strategy:
       matrix:
         php:
           - "8.3"
+    services:
+      db-tests:
+        image: 'mariadb:10.6'
+        env:
+          MYSQL_ROOT_PASSWORD: yap_root_password
+          MYSQL_DATABASE: yap_test
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3106:3306
+
     steps:
       - uses: actions/checkout@v6
         id: code-checkout
@@ -171,7 +182,14 @@ jobs:
       - name: Build package
         run: .github/scripts/build-package.sh yap-smoke
 
+      - name: Wait for database
+        uses: ./.github/actions/wait-for-db
+
       - name: Smoke test package
+        env:
+          SMOKE_DB_HOST: 127.0.0.1
+          SMOKE_DB_PORT: 3106
+          SMOKE_DB_PASSWORD: yap_root_password
         run: .github/scripts/smoke-package.sh src/yap-smoke.zip
 
       - name: Upload package
