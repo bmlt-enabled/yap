@@ -14,6 +14,19 @@ if (!process.env.BASE_URL) {
   throw new Error('playwright.rehearsal.config.js needs BASE_URL: the install to check');
 }
 
+// Under docker/rehearsal/rehearse-in-docker.sh the host's loopback, where
+// staging is published, is called host.docker.internal. The browser still gets
+// the address it has without Docker, routed there: http://127.0.0.1 is a secure
+// context (crypto.randomUUID, crypto.subtle, media devices) and http on any
+// other name is not, so the admin UI would run in a different browser.
+const DOCKER_HOST_NAME = 'host.docker.internal';
+const base = new URL(process.env.BASE_URL);
+const launchOptions = {};
+if (base.hostname === DOCKER_HOST_NAME) {
+  base.hostname = '127.0.0.1';
+  launchOptions.args = [`--host-resolver-rules=MAP 127.0.0.1 ${DOCKER_HOST_NAME}`];
+}
+
 export default defineConfig({
   testDir: './e2e/rehearsal',
   fullyParallel: false,
@@ -29,7 +42,8 @@ export default defineConfig({
     ['junit', { outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT_FILE || 'tests/rehearsal-admin-ui.xml' }],
   ],
   use: {
-    baseURL: process.env.BASE_URL,
+    baseURL: base.href,
+    launchOptions,
     // Screenshots and traces of a live install show its call records, phone
     // numbers included. Opt in locally. yap:rehearse's admin-ui row keeps the
     // output directory (and the error-context.md page snapshots Playwright
