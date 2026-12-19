@@ -407,8 +407,9 @@ function extensionThenReports(FakeRehearsalWorld $world): int
 {
     $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
     $world->onUpdate(function (string $sid, string $twiml) use ($world) {
-        if (str_contains($twiml, 'digits="7wwww5#"')) {
+        if (str_contains($twiml, 'digits="7"')) {
             $world->toneFetched();
+        } elseif (str_contains($twiml, 'digits="5#"')) {
             $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
         }
     });
@@ -773,10 +774,9 @@ test('custom-extensions: the greeting plays and the extension rings its number',
     $world = $this->world;
     $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
     $world->onUpdate(function (string $sid, string $twiml) use ($world, $greetingPlays) {
-        if (str_contains($twiml, 'digits="7wwww5#"')) {
-            if ($greetingPlays) {
-                $world->toneFetched();
-            }
+        if (str_contains($twiml, 'digits="7"') && $greetingPlays) {
+            $world->toneFetched();
+        } elseif (str_contains($twiml, 'digits="5#"')) {
             $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
         }
     });
@@ -791,6 +791,10 @@ test('custom-extensions: the greeting plays and the extension rings its number',
         expect($report)->toContain('### `custom-extensions` — ❌ fail')
             ->toContain('Timed out after 30s waiting for Twilio to fetch the custom extensions greeting');
     }
+    // The extension is keyed only once the greeting shows the prompt is
+    // listening, never blind after a fixed pause.
+    $keyed = collect($world->callUpdates)->contains(fn ($u) => str_contains($u['twiml'], 'digits="5#"'));
+    expect($keyed)->toBe($greetingPlays);
 })->with(['greeting fetched' => true, 'greeting never fetched' => false]);
 
 test('call-blasting: both volunteers ring at once, one rejects, the other connects', function () {

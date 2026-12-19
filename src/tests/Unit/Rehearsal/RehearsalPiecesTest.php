@@ -64,6 +64,24 @@ describe('RehearsalConfig', function () {
         'space instead of a comma' => '+15550000100,+19195550199 +19195550100',
     ]);
 
+    test('the SMS search by place name follows REHEARSAL_CITY unless set on its own', function () {
+        putenv('REHEARSAL_CITY=Raleigh');
+        putenv('REHEARSAL_PROVINCE_ABBREVIATION=NC');
+        try {
+            $followed = RehearsalConfig::fromEnvironment()->smsCity;
+            putenv('REHEARSAL_SMS_CITY=Downtown Raleigh');
+            $own = RehearsalConfig::fromEnvironment()->smsCity;
+        } finally {
+            putenv('REHEARSAL_CITY');
+            putenv('REHEARSAL_PROVINCE_ABBREVIATION');
+            putenv('REHEARSAL_SMS_CITY');
+        }
+
+        expect($followed)->toBe('Raleigh, NC')
+            ->and($own)->toBe('Downtown Raleigh')
+            ->and(RehearsalConfig::fromEnvironment()->smsCity)->toBe('Geneva, NY');
+    });
+
     test('needs the public https URL', function () {
         expect(implode("\n", rehearsalConfig(['baseUrl' => 'http://127.0.0.1:8080'])->problems()))->toContain('https://');
     });

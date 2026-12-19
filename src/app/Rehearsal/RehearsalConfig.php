@@ -62,6 +62,8 @@ class RehearsalConfig
     {
         $env = fn (string $name, string $default = ''): string => trim((string) (getenv($name) ?: $default));
         $baseUrl = rtrim($env('REHEARSAL_BASE_URL'), '/');
+        $city = $env('REHEARSAL_CITY', 'Geneva');
+        $provinceAbbreviation = $env('REHEARSAL_PROVINCE_ABBREVIATION', 'NY');
 
         return new self(
             baseUrl: $baseUrl,
@@ -81,10 +83,12 @@ class RehearsalConfig
             ))),
             serviceBodyId: (int) $env('REHEARSAL_SERVICE_BODY_ID', '1006'),
             zip: $env('REHEARSAL_ZIP', '14456'),
-            city: $env('REHEARSAL_CITY', 'Geneva'),
-            provinceAbbreviation: $env('REHEARSAL_PROVINCE_ABBREVIATION', 'NY'),
+            city: $city,
+            provinceAbbreviation: $provinceAbbreviation,
             province: $env('REHEARSAL_PROVINCE', 'New York'),
-            smsCity: $env('REHEARSAL_SMS_CITY', 'Geneva, NY'),
+            // The place-name SMS search follows the city and state above
+            // unless set on its own.
+            smsCity: $env('REHEARSAL_SMS_CITY', "{$city}, {$provinceAbbreviation}"),
             pinLatitude: $env('REHEARSAL_PIN_LATITUDE') ?: null,
             pinLongitude: $env('REHEARSAL_PIN_LONGITUDE') ?: null,
             pinTimezone: $env('REHEARSAL_PIN_TIMEZONE', 'America/New_York'),
