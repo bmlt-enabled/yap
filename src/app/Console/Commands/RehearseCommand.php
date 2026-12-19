@@ -159,7 +159,7 @@ class RehearseCommand extends Command
     private function restore(?Telephony $telephony, string $file, callable $say, Redactor $redactor): int
     {
         if ($telephony === null) {
-            $this->error('Set REHEARSAL_TWILIO_ACCOUNT_SID and REHEARSAL_TWILIO_AUTH_TOKEN to restore the numbers.');
+            $this->error('Set REHEARSAL_TWILIO_ACCOUNT_SID and REHEARSAL_TWILIO_AUTH_TOKEN to restore the numbers, or run docker/rehearsal/rehearse.sh --restore, which reads them from the env file.');
 
             return self::INVALID;
         }
@@ -191,11 +191,11 @@ class RehearseCommand extends Command
         $say("✓ logged in to the staging admin API as {$rehearsal->config->adminUsername}");
 
         // An upgraded copy of a real install holds real volunteers, contacts
-        // and per-service-body Twilio credentials until sanitize.sh clears
+        // and per-service-body Twilio credentials until sanitize.php clears
         // them; no number may point at it before then.
         $install = $rehearsal->robot->install();
         if (($install['mode'] ?? '') === 'upgrade' && empty($install['sanitized'])) {
-            throw new RehearsalFailed('The staging install is an upgraded copy of a real install whose contacts and credentials were not cleared (docker/rehearsal/sanitize.sh). Refusing to point any number at it.');
+            throw new RehearsalFailed('The staging install is an upgraded copy of a real install whose contacts and credentials were not cleared (docker/rehearsal/sanitize.php). Refusing to point any number at it.');
         }
 
         $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot, $rehearsal->config->protectedNumbers);

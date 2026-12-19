@@ -6,7 +6,7 @@
 #   2. start the staging environment (docker-compose.yml: the zip on PHP 8.3 +
 #      Apache, MariaDB 10.6, Mailpit, ngrok),
 #   3. upgrade mode only: run System Health's one-time database upgrade, then
-#      clear the copy's real contacts and credentials (sanitize.sh),
+#      clear the copy's real contacts and credentials (sanitize.php),
 #   4. run php artisan yap:rehearse against it from this checkout: the
 #      calls and texts, the admin API, and last the admin UI in a browser
 #      (Playwright), unless --no-admin-ui,
@@ -25,6 +25,8 @@
 #   --keep                    leave the environment running afterwards
 #   --down                    tear down what --keep left (containers, volumes
 #                             and work folders), then exit
+#   --restore                 put the numbers back from the snapshot an
+#                             interrupted run left, then exit
 #
 # Secrets and numbers come from the environment, or from the file named by
 # REHEARSAL_ENV_FILE (default ~/.yap-rehearsal.env). See rehearsal.env.example
@@ -51,6 +53,7 @@ REPORT_DIR=""
 ADMIN_UI=1
 KEEP=0
 DOWN=0
+RESTORE=0
 REHEARSE_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -61,10 +64,23 @@ while [[ $# -gt 0 ]]; do
         --keep) KEEP=1; shift ;;
         --) shift; REHEARSE_ARGS=("$@"); break ;;
         --down) DOWN=1; shift ;;
-        -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+        --restore) RESTORE=1; shift ;;
+        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
         *) echo "rehearse.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
+
+# The numbers' original configuration, kept outside $WORK so nothing deletes
+# it until a restore has succeeded. CI sets REHEARSAL_SNAPSHOT under
+# runner.temp, where the workflow's always() step can restore from it.
+export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}"
+# Absolute: yap:rehearse writes it from src/, while this script checks for it
+# and restores from it here. A relative path would name two different files,
+# and an interrupted run would silently skip the restore.
+case "$REHEARSAL_SNAPSHOT" in
+    /*) ;;
+    *) REHEARSAL_SNAPSHOT="$PWD/$REHEARSAL_SNAPSHOT" ;;
+esac
 
 WORK_ROOT="${RUNNER_TEMP:-$HERE/.work}"
 WORK=""
@@ -91,6 +107,15 @@ if [[ "$DOWN" == "1" ]]; then
     echo "rehearse.sh: torn down"
     exit 0
 fi
+# Put the numbers back from a snapshot an interrupted run left. It needs the
+# Twilio credentials, which this script has read from the env file above, so
+# this works from a fresh shell where `php artisan` alone would not.
+if [[ "$RESTORE" == "1" ]]; then
+    [[ -f "$REHEARSAL_SNAPSHOT" ]] || { echo "rehearse.sh: no snapshot at $REHEARSAL_SNAPSHOT: nothing to restore"; exit 0; }
+    # shellcheck disable=SC2209 # an environment prefix, not an assignment
+    (cd "$SRC" && ENVIRONMENT=test php artisan yap:rehearse --restore-numbers="$REHEARSAL_SNAPSHOT")
+    exit $?
+fi
 
 [[ -n "$RELEASE" ]] || { echo "rehearse.sh: say what to rehearse: --release <tag|url|zip>" >&2; exit 2; }
 
@@ -104,20 +129,9 @@ trap 'rm -rf "$WORK"' EXIT
 REPORT_DIR="${REPORT_DIR:-$PWD/rehearsal-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$REPORT_DIR"
 REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
-# The numbers' original configuration, kept outside $WORK so nothing deletes
-# it until a restore has succeeded. CI sets REHEARSAL_SNAPSHOT under
-# runner.temp, where the workflow's always() step can restore from it.
-export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}"
-# Absolute: yap:rehearse writes it from src/, while this script checks for it
-# and restores from it here. A relative path would name two different files,
-# and an interrupted run would silently skip the restore.
-case "$REHEARSAL_SNAPSHOT" in
-    /*) ;;
-    *) REHEARSAL_SNAPSHOT="$PWD/$REHEARSAL_SNAPSHOT" ;;
-esac
 if [[ -e "$REHEARSAL_SNAPSHOT" ]]; then
     echo "rehearse.sh: an earlier run left the numbers' original configuration in $REHEARSAL_SNAPSHOT." >&2
-    echo "  Restore it first: (cd src && php artisan yap:rehearse --restore-numbers=$REHEARSAL_SNAPSHOT)" >&2
+    echo "  Restore it first: $0 --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
     rm -rf "$WORK"
     exit 1
 fi
@@ -208,7 +222,7 @@ restore_numbers() {
         rm -f "$REHEARSAL_SNAPSHOT"
     else
         echo "rehearse.sh: the numbers were NOT restored. Their original configuration is kept in $REHEARSAL_SNAPSHOT:" >&2
-        echo "  (cd src && php artisan yap:rehearse --restore-numbers=$REHEARSAL_SNAPSHOT)" >&2
+        echo "  $0 --restore   (REHEARSAL_SNAPSHOT=$REHEARSAL_SNAPSHOT)" >&2
         return 1
     fi
 }

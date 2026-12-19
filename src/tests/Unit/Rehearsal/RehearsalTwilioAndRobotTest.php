@@ -337,14 +337,19 @@ describe('write-config.php', function () {
             'static $custom_extensions = [1 => "+15550002222"];',
             'static $some_contact = "(555) 000-3333";',
             'static $numeric_contact = 15550003333;',
+            'static $language_selections = "en-US,es-US";',
+            'static $en_US_greeting = "https://production.example/greeting.mp3";',
+            'static $digit_map_search_type = ["1" => 2, "2" => 1];',
             'static $language = "en-US";',
             'static $google_maps_api_key = "production-key";',
         ]));
-        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key', 'PATH' => getenv('PATH')];
+        $env = ['BMLT_ROOT_SERVER' => 'https://rehearsal.example/main_server', 'TWILIO_ACCOUNT_SID' => 'ACrehearsal', 'GOOGLE_MAPS_API_KEY' => 'rehearsal-key', 'PATH' => getenv('PATH'),
+            'YAP_REHEARSAL_CONFIG_RESET_FILE' => "{$dir}/reset.json"];
 
         $process = proc_open([PHP_BINARY, __DIR__ . '/../../../../docker/rehearsal/write-config.php', "{$dir}/config.php", "{$dir}/old.php"], [2 => ['pipe', 'w']], $pipes, null, $env);
         $log = stream_get_contents($pipes[2]);
         proc_close($process);
+        $reset = json_decode((string) file_get_contents("{$dir}/reset.json"), true);
         $written = (static function (string $file) {
             include $file;
 
@@ -355,11 +360,14 @@ describe('write-config.php', function () {
 
         expect($written)->toMatchArray([
             'title' => 'Old helpline',
-            'language' => 'en-US',
             'bmlt_root_server' => 'https://rehearsal.example/main_server',
             'twilio_account_sid' => 'ACrehearsal',
             'google_maps_api_key' => 'rehearsal-key',
         ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'numeric_contact', 'bmlt_username'])
+            // The rows follow yap's default menu: the copy's own is reset, and listed.
+            ->not->toHaveKeys(['language', 'language_selections', 'en_US_greeting', 'digit_map_search_type'])
+            ->and($reset)->toBe(['language_selections', 'en_US_greeting', 'digit_map_search_type', 'language'])
+            ->and($log)->toContain("rehearsal: reset language_selections to yap's default")
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
 });

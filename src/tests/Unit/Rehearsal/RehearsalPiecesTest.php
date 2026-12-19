@@ -120,7 +120,8 @@ describe('Transcript', function () {
         'digits spelled out' => ['press 2 to search for meetings', 'press two to search', true],
         'punctuation and case' => ['You have a call from the helpline, press 1 to accept.', 'you have a call from the helpline', true],
         'words out of order' => ['for meetings, search', 'search for meetings', true],
-        'accents' => ['Presione dos para buscar reuniones', 'buscar reuniones', true],
+        'accents' => ['Ingrese su código postal. Más reuniones', 'codigo postal mas', true],
+        'accents in the phrase' => ['ingrese su codigo postal', 'código postal', true],
         'missing word' => ['press two to search', 'search for meetings', false],
         'nothing heard' => ['', 'anything', false],
     ]);
