@@ -15,9 +15,10 @@ use Illuminate\Http\Client\Response;
  *
  * Its answers are Google's own response bodies, so they parse like the Google
  * provider's. Errors come back as HTTP statuses instead (401 bad key, 403
- * account not approved, 422 bad request, 429 rate limited, 5xx upstream), and
- * this class turns each into a Google-style `status` with a message that says
- * what to do about it.
+ * account not approved, 422 bad request, 429 rate limited, 5xx upstream), with
+ * a machine-readable `code` in the body since bmlt-enabled/geo-api#1. This
+ * class turns each into a Google-style `status`, chosen by HTTP status, and a
+ * message, chosen by code, that says what to do about it.
  *
  * The key goes in an `Authorization: Bearer` header, never the query string,
  * and never appears in a message. GeocodingService and TimeZoneService log the
@@ -168,51 +169,76 @@ class BmltGeoProvider implements GeoProvider
             return $this->success($path, $response, $cacheKey, $messageField);
         }
 
-        $reason = $this->reason($response);
-        $retryAfter = $response->header('Retry-After');
-        $retryText = is_numeric($retryAfter) ? sprintf(' Try again in %d seconds.', (int) $retryAfter) : ' Try again later.';
+        return $this->errorFailure($path, $response, $messageField);
+    }
 
-        return match ($response->status()) {
-            401 => $this->failure(
-                $path,
-                'REQUEST_DENIED',
-                sprintf('BMLT Geo rejected the API key (HTTP 401: %s). Check bmlt_geo_api_key.', $reason ?? 'invalid key'),
-                $messageField
-            ),
-            403 => $this->failure(
-                $path,
-                'REQUEST_DENIED',
-                sprintf('BMLT Geo refused the API key (HTTP 403: %s). A BMLT Geo admin approves new accounts by hand, and the account\'s email address must be verified.', $reason ?? 'account not approved'),
-                $messageField
-            ),
-            422 => $this->failure(
-                $path,
-                'INVALID_REQUEST',
-                sprintf('BMLT Geo could not answer the request (HTTP 422: %s).', $reason ?? 'invalid request'),
-                $messageField
-            ),
-            429 => $this->failure(
-                $path,
-                'OVER_QUERY_LIMIT',
-                'BMLT Geo rate limit reached for this API key (HTTP 429).' . $retryText,
-                $messageField
-            ),
-            // geo-api answers 503 both when Google's quota is used up and
-            // when the same lookup is already in progress, so pass on its
-            // reason rather than guessing which.
-            503 => $this->failure(
-                $path,
-                'OVER_QUERY_LIMIT',
-                sprintf('BMLT Geo is temporarily unavailable (HTTP 503: %s).', $reason ?? 'service unavailable') . $retryText,
-                $messageField
-            ),
-            default => $this->failure(
-                $path,
-                'UNKNOWN_ERROR',
-                sprintf('BMLT Geo returned HTTP %d%s.', $response->status(), $reason !== null ? ': ' . $reason : ''),
-                $messageField
-            ),
+    /**
+     * What to tell an operator for each `code` geo-api puts in its error
+     * bodies (bmlt-enabled/geo-api#1). `%s` is filled with the HTTP status,
+     * the code and geo-api's own text. geo-api promises not to rename or
+     * repurpose these codes; its text may change.
+     */
+    private const ERROR_ADVICE = [
+        'api_key_missing' => 'BMLT Geo rejected the API key (%s). Check bmlt_geo_api_key.',
+        'api_key_invalid' => 'BMLT Geo rejected the API key (%s). Check bmlt_geo_api_key, or create a new key in BMLT Geo if it was revoked.',
+        'account_not_approved' => 'BMLT Geo refused the API key (%s). The BMLT Geo account has not been approved yet; a BMLT Geo admin approves new accounts by hand.',
+        'email_not_verified' => 'BMLT Geo refused the API key (%s). Verify the BMLT Geo account\'s email address with the link BMLT Geo sent.',
+        'validation_failed' => 'BMLT Geo could not answer the request (%s). Check location_lookup_bias.',
+        'address_not_found' => 'BMLT Geo could not find that address (%s).',
+        'timezone_not_found' => 'BMLT Geo has no time zone for that location (%s).',
+        'key_rate_limited' => 'BMLT Geo rate limit reached for this API key (%s).',
+        'account_rate_limited' => 'BMLT Geo rate limit reached for this BMLT Geo account, across all its keys (%s).',
+        'upstream_quota_exceeded' => 'BMLT Geo\'s Google quota is used up, for every BMLT Geo user, not just this key (%s).',
+        'lookup_in_progress' => 'BMLT Geo was already looking up the same location for another request (%s). The next try is answered from its cache.',
+        'upstream_error' => 'BMLT Geo got an error from Google (%s). This is usually temporary.',
+        'upstream_invalid_response' => 'BMLT Geo got an unreadable answer from Google (%s). This is usually temporary.',
+        'upstream_timeout' => 'BMLT Geo got no answer from Google in time (%s). This is usually temporary.',
+    ];
+
+    /**
+     * The same, by HTTP status, for a BMLT Geo server that sends no `code`
+     * (one older than geo-api#1, such as a self-hosted bmlt_geo_url) or a
+     * code this list doesn't know yet.
+     */
+    private const STATUS_ADVICE = [
+        401 => 'BMLT Geo rejected the API key (%s). Check bmlt_geo_api_key.',
+        403 => 'BMLT Geo refused the API key (%s). A BMLT Geo admin approves new accounts by hand, and the account\'s email address must be verified.',
+        422 => 'BMLT Geo could not answer the request (%s).',
+        429 => 'BMLT Geo rate limit reached for this API key (%s).',
+        503 => 'BMLT Geo is temporarily unavailable (%s).',
+    ];
+
+    /**
+     * Turn a geo-api error response into a Google-style failure. The status
+     * comes from the HTTP status, which geo-api#1 left unchanged: 401/403 are
+     * a key problem, 422 a request it can't answer, 429/503 a limit that
+     * clears on its own (a System Health warning), anything else an error.
+     */
+    private function errorFailure(string $path, Response $response, string $messageField): object
+    {
+        $httpStatus = $response->status();
+        $code = $this->errorCode($response);
+        $reason = $this->reason($response);
+
+        $status = match (true) {
+            in_array($httpStatus, [401, 403], true) => 'REQUEST_DENIED',
+            $httpStatus === 422 => 'INVALID_REQUEST',
+            in_array($httpStatus, [429, 503], true) => 'OVER_QUERY_LIMIT',
+            default => 'UNKNOWN_ERROR',
         };
+
+        $detail = sprintf('HTTP %d%s%s', $httpStatus, $code !== null ? ' ' . $code : '', $reason !== null ? ': ' . $reason : '');
+        $advice = self::ERROR_ADVICE[$code] ?? self::STATUS_ADVICE[$httpStatus] ?? 'BMLT Geo returned an error (%s).';
+        $message = sprintf($advice, $detail);
+
+        if ($status === 'OVER_QUERY_LIMIT') {
+            $retryAfter = $response->header('Retry-After');
+            $message .= is_numeric($retryAfter)
+                ? sprintf(' Try again in %d second%s.', (int) $retryAfter, (int) $retryAfter === 1 ? '' : 's')
+                : ' Try again later.';
+        }
+
+        return $this->failure($path, $status, $message, $messageField, $code);
     }
 
     private function success(string $path, Response $response, string $cacheKey, string $messageField): object
@@ -246,6 +272,18 @@ class BmltGeoProvider implements GeoProvider
     }
 
     /**
+     * The machine-readable `code` geo-api sends with every error, or null from
+     * a server older than bmlt-enabled/geo-api#1.
+     */
+    private function errorCode(Response $response): ?string
+    {
+        $body = $response->json();
+        $code = is_array($body) ? ($body['code'] ?? null) : null;
+
+        return is_string($code) && preg_match('/^[a-z0-9_]{1,64}$/', $code) ? $code : null;
+    }
+
+    /**
      * geo-api explains its errors in `reason` (validation, upstream) or
      * `message` (auth, rate limit).
      */
@@ -265,9 +303,15 @@ class BmltGeoProvider implements GeoProvider
         return null;
     }
 
-    private function failure(string $path, string $status, string $message, string $messageField): object
+    /**
+     * @param ?string $code geo-api's error code, kept as `bmlt_geo_code` so callers can tell the cases apart.
+     */
+    private function failure(string $path, string $status, string $message, string $messageField, ?string $code = null): object
     {
         $failure = ['status' => $status, $messageField => $message];
+        if ($code !== null) {
+            $failure['bmlt_geo_code'] = $code;
+        }
         if ($path !== '/api/timezone') {
             $failure['results'] = [];
         }
