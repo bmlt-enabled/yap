@@ -73,7 +73,12 @@ class HttpRobot implements Robot
         $response = Http::timeout(15)->withHeaders(['ngrok-skip-browser-warning' => '1'])
             ->get($this->pollUrl, ['action' => 'install', 'token' => $this->token]);
 
-        return $response->successful() ? (array) $response->json() : [];
+        // {} means entrypoint.sh recorded nothing; an error must not look like that.
+        if (!$response->successful()) {
+            throw new RehearsalFailed("Reading how the staging install went from the robot failed: HTTP {$response->status()}.");
+        }
+
+        return (array) $response->json();
     }
 
     /** @param array<string, mixed> $query */

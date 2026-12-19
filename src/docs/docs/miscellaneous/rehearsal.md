@@ -57,7 +57,7 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | caller hang-up | `caller-hangup-before-accept` | The caller hangs up while the volunteer is on "press 1", and the volunteer hears the hang-up message ([#1644](https://github.com/bmlt-enabled/yap/issues/1644)). |
 | dialback | `dialback` | The volunteer is texted a dialback PIN when yap rings them. Dialing the helpline and entering 9 + PIN rings the original caller from the helpline. A wrong PIN is refused. |
 | readings | `readings` | The Just for Today and the Spiritual Principle a Day play by phone. There is no SMS path for readings to test. |
-| custom extension | `custom-extensions` | The custom extension's greeting plays, and the dialed extension is reached. |
+| custom extension | `custom-extensions` | The custom extension's greeting plays (Twilio fetches it from the robot), and the dialed extension is reached. |
 | blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
 | admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
 | admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`; without them the row is incomplete); a temporary service-body admin sees only their service body. |
@@ -65,7 +65,7 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 Retries and failures:
 
 - **One retry.** A row that fails once is retried. If it then passes, it reports **FLAKY**, not PASS.
-- **Every row stands alone.** It leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`.
+- **Every row stands alone,** with one exception. A row leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`. The exception is the admin row (voicemail, reports, health): it checks what the call rows left behind, so run it with them. `admin-voicemail` needs a voicemail from `voicemail-notifications` (or an earlier run), and `admin-reports` is skipped when no call was made.
 - **Only a full pass is a pass.** A row passes only when every one of its scenarios ran and passed. A row with a skipped scenario, a scenario that could not check part of what it covers (it says what, under "not checked"), or one only partly run (for example `-- meeting-search` without `voice-location-search`) is **incomplete**. The run exits non-zero unless every row that ran passed in full. The report's verdict line says the same as the exit code.
 - **Nothing else on the account is touched.** Cleanup hangs up the calls the harness placed, and ends only conferences that one of the four numbers is in. A live helpline's calls and conferences on the same account are left alone.
 - **A failing install still runs the rest.** If the fresh install fails (see [Known findings](#known-findings)), the harness gets the schema up the way `artisan` would, says so in the report, and runs the other rows. Row 0 still fails.
@@ -122,7 +122,7 @@ Options:
 | `--release <tag\|url\|zip>` | The build to rehearse. |
 | `--report-dir <dir>` | Where results go (default `./rehearsal-<timestamp>`). |
 | `--no-admin-ui` | Skip the Playwright admin spec. |
-| `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`. |
+| `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`, and it stays public through ngrok. Its work folder under `docker/rehearsal/.work/` keeps the release zip and, with `--upgrade`, the copy's database dump and code. Remove all of it with `docker/rehearsal/rehearse.sh --down` (the next run also does). |
 | `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
 
 `php artisan yap:rehearse --list` lists the scenarios and the row each belongs to.

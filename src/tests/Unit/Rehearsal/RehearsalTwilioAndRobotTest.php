@@ -295,9 +295,16 @@ describe('the rehearsal robot', function () {
         }
     });
 
-    test('serves a playable tone for the custom extensions greeting', function () {
-        expect(Audio::format(YapRehearsalRobot\tone()))->toBe('wav');
+    test('serves a playable tone for the custom extensions greeting, and logs each fetch', function () {
+        expect(Audio::format(YapRehearsalRobot\tone()))->toBe('wav')
+            ->and(YapRehearsalRobot\eventFor('tone', ['action' => 'tone'], [], 5.0))->toMatchArray(['type' => 'tone', 'at' => 5.0]);
     });
+
+    test('an HTTP error reading the install outcome fails, rather than reading as "nothing recorded"', function () {
+        \Illuminate\Support\Facades\Http::fake(['*action=install*' => \Illuminate\Support\Facades\Http::response('Bad gateway', 502)]);
+
+        (new \App\Rehearsal\Robot\HttpRobot('https://staging.test/__rehearsal/index.php', 'token'))->install();
+    })->throws(RehearsalFailed::class, 'HTTP 502');
 });
 
 describe('write-config.php', function () {
@@ -313,6 +320,7 @@ describe('write-config.php', function () {
             'static $helpline_fallback = "+15550001111";',
             'static $custom_extensions = [1 => "+15550002222"];',
             'static $some_contact = "(555) 000-3333";',
+            'static $numeric_contact = 15550003333;',
             'static $language = "en-US";',
             'static $google_maps_api_key = "production-key";',
         ]));
@@ -335,7 +343,7 @@ describe('write-config.php', function () {
             'bmlt_root_server' => 'https://rehearsal.example/main_server',
             'twilio_account_sid' => 'ACrehearsal',
             'google_maps_api_key' => 'rehearsal-key',
-        ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'bmlt_username'])
+        ])->not->toHaveKeys(['helpline_fallback', 'custom_extensions', 'some_contact', 'numeric_contact', 'bmlt_username'])
             ->and($log)->toContain('dropped some_contact from the old config.php (it holds a phone number)');
     });
 });
@@ -356,6 +364,16 @@ describe('rehearse.sh and docker-compose.yml', function () {
         $err = stream_get_contents($pipes[2]);
         expect(proc_close($process))->toBe(0, $err)
             ->and($out)->toBe("GET /index.php?Called=[HELPLINE_NUMBER]&Caller=[other number]&caller_number=[other number] token [secret]\n");
+    });
+
+    test('--down stubs every variable docker-compose.yml requires, so it works in a fresh shell', function () {
+        $root = __DIR__ . '/../../../../docker/rehearsal';
+        preg_match_all('/\$\{([A-Z_]+):\?/', file_get_contents("{$root}/docker-compose.yml"), $required);
+        expect(preg_match('/^tear_down_kept\(\) \{\n(.*?)"\$\{COMPOSE\[@\]\}" down/ms', file_get_contents("{$root}/rehearse.sh"), $stubs))->toBe(1);
+        preg_match_all('/([A-Z_]+)=\S/', $stubs[1], $stubbed);
+
+        expect($required[1])->not->toBeEmpty()
+            ->and(array_values(array_diff(array_unique($required[1]), $stubbed[1])))->toBe([]);
     });
 
     test('every line of rehearsal.env.example loads in bash once uncommented', function () {

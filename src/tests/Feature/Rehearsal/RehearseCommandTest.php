@@ -303,10 +303,12 @@ test('a number the account does not own stops the run before anything changes', 
         ->and(rehearsalReport())->toContain('[volunteerFemale] (volunteerFemale) is not an incoming phone number');
 });
 
-test('voicemail-notifications: texts, email with audio, and a /media link that plays', function () {
+/** Staging, Mailpit and Twilio for a voicemail that texts and emails a /media link. */
+function fakeVoicemail(FakeRehearsalWorld $world, array $more = []): void
+{
     $link = 'https://staging.ngrok.test/media?recording=https%3A%2F%2Fapi.twilio.com%2F2010-04-01%2FAccounts%2FAC0%2FRecordings%2FRE1&signature=abc123';
     $mp3 = 'ID3' . str_repeat("\x00", 400);
-    fakeStaging([
+    fakeStaging($more + [
         R_MAILPIT_URL . '/api/v1/messages' => Http::response([]),
         R_MAILPIT_URL . '/api/v1/search*' => Http::response(['messages' => [['ID' => 'm1']]]),
         R_MAILPIT_URL . '/api/v1/message/m1/part/2' => Http::response($mp3),
@@ -320,7 +322,6 @@ test('voicemail-notifications: texts, email with audio, and a /media link that p
         'https://staging.ngrok.test/media?recording=*signature=abc120' => Http::response('Forbidden', 403),
         'https://staging.ngrok.test/media*' => Http::response($mp3, 200, ['Content-Type' => 'audio/mpeg']),
     ]);
-    $world = $this->world;
     $world->onPlace(fn (string $sid) => $world->heard($sid, 'press one to find someone to talk to'));
     $world->onUpdate(function (string $sid, string $twiml) use ($world, $link) {
         if (str_contains($twiml, 'digits="1"')) {
@@ -333,6 +334,10 @@ test('voicemail-notifications: texts, email with audio, and a /media link that p
             }
         }
     });
+}
+
+test('voicemail-notifications: texts, email with audio, and a /media link that plays', function () {
+    fakeVoicemail($this->world);
 
     expect(runRehearsal(['scenarios' => ['voicemail-notifications'], '--no-retry' => true]))->toBe(0);
     expect(rehearsalReport())->toContain('primary contact and responder texted the same signed /media link with a PIN')
@@ -340,6 +345,15 @@ test('voicemail-notifications: texts, email with audio, and a /media link that p
         ->toContain('a tampered signature is refused (403)');
     Http::assertSent(fn ($request) => str_contains($request->url(), '/api/v1/callHandling')
         && $request['primary_contact'] === R_VOLUNTEER_MAN && $request['primary_contact_email'] === 'voicemail@rehearsal.invalid');
+});
+
+test('a voicemail call whose helpline leg Twilio\'s log never showed is left unchecked by admin-reports', function () {
+    fakeVoicemail($this->world, [R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
+    $this->world->logsInboundLegs = false;
+
+    expect(runRehearsal(['scenarios' => ['voicemail-notifications', 'admin-reports'], '--no-retry' => true]))->toBe(1);
+    expect(rehearsalReport())->toContain("Twilio's call log did not show the helpline leg (voicemail) of call")
+        ->toContain('- ⚠️ not checked: in the call detail records: voicemail-notifications: helpline leg (voicemail) (');
 });
 
 test('system-health fails on a warning check and lists webhook 5xx from the run', function () {
@@ -649,4 +663,243 @@ test('a search that finds no meetings says so, instead of timing out', function 
 
     expect(rehearsalReport())->toContain('The search for 14456 found no meetings. Pick a REHEARSAL_ZIP')
         ->not->toContain('Timed out');
+});
+
+// --- every call scenario, scripted the way yap answers ------------------------
+
+const R_MENU = 'Press one to find someone to talk to. Press two to search for meetings.';
+
+/** The query the helpline was pointed at for the call being placed. */
+function helplineQuery(FakeRehearsalWorld $world): array
+{
+    parse_str((string) parse_url(helplineVoiceUrl($world), PHP_URL_QUERY), $query);
+
+    return $query;
+}
+
+/** Run $scenario alone; its row may need others, so judge the scenario, not the run. */
+function rehearseScenario(string $scenario): string
+{
+    runRehearsal(['scenarios' => [$scenario], '--no-retry' => true]);
+
+    return rehearsalReport();
+}
+
+function fromCaller(FakeRehearsalWorld $world, string $sid): bool
+{
+    return $world->calls[$sid]->from === R_CALLER;
+}
+
+test('voice-location-search: a spoken city, a spoken province, and a province list each find meetings', function () {
+    fakeStaging();
+    $world = $this->world;
+    $heardCityPrompt = [];
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$heardCityPrompt) {
+        $query = helplineQuery($world);
+        if (str_contains($twiml, 'digits="2"') && !isset($heardCityPrompt[$sid])) {
+            $heardCityPrompt[$sid] = true;
+            $world->heard($sid, 'Press one to search by city or county. Press two to search by zip code.');
+        } elseif (str_contains($twiml, 'digits="1"')) {
+            $world->heard($sid, match (true) {
+                isset($query['override_province_lookup_list']) => 'For Ontario press one. For New York press two.',
+                isset($query['override_province_lookup']) => 'Please say the name of your state or province.',
+                default => 'Please say the name of the city or county.',
+            });
+        } elseif (str_contains($twiml, 'digits="2"') || str_contains($twiml, '>New York<')) {
+            $world->heard($sid, 'Please say the name of the city or county.');
+        } elseif (str_contains($twiml, '>Geneva<')) {
+            // A real transcript lands after the words are spoken.
+            $world->later(1, fn () => $world->heard($sid, 'Searching meeting information. Geneva Group starts at 7 PM.'));
+        }
+    });
+
+    expect(rehearseScenario('voice-location-search'))->toContain('### `voice-location-search` — ✅ pass')
+        ->toContain('spoken city (toll_province_bias) → meeting results read back')
+        ->toContain('spoken province, then city → meeting results read back')
+        ->toContain('province list (press 2), then spoken city → meeting results read back');
+});
+
+test('language-selector: pressing 2 switches the menu and the results to Spanish', function () {
+    fakeStaging();
+    $world = $this->world;
+    $presses = 0;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, 'For English press one. Para español oprima dos.'));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$presses) {
+        if (str_contains($twiml, 'languageCode="es-US"') && str_contains($twiml, 'digits="2"')) {
+            $world->heard($sid, 'Oprima uno para hablar con alguien. Oprima dos para buscar reuniones.');
+        } elseif (str_contains($twiml, 'digits="2"')) {
+            $world->heard($sid, ++$presses === 1 ? 'Oprima uno para ciudad. Oprima dos para codigo postal.' : 'Ingrese los cinco digitos de su codigo postal.');
+        } elseif (str_contains($twiml, 'digits="14456"')) {
+            $world->heard($sid, 'La reunion Geneva Group empieza en 7 PM.');
+        }
+    });
+
+    expect(rehearseScenario('language-selector'))->toContain('### `language-selector` — ✅ pass')
+        ->toContain('after pressing 2 the menu was in Spanish')
+        ->toContain('meeting results were read in Spanish');
+});
+
+test('custom-extensions: the greeting plays and the extension rings its number', function (bool $greetingPlays) {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, $greetingPlays) {
+        if (str_contains($twiml, 'digits="7wwww5#"')) {
+            if ($greetingPlays) {
+                $world->toneFetched();
+            }
+            $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+        }
+    });
+
+    $report = rehearseScenario('custom-extensions');
+
+    if ($greetingPlays) {
+        expect($report)->toContain('### `custom-extensions` — ✅ pass')
+            ->toContain('the custom extensions greeting played')
+            ->toContain('menu 7, extension 5 → yap rang [volunteerFemale] from the helpline');
+    } else {
+        expect($report)->toContain('### `custom-extensions` — ❌ fail')
+            ->toContain('Timed out after 30s waiting for Twilio to fetch the custom extensions greeting');
+    }
+})->with(['greeting fetched' => true, 'greeting never fetched' => false]);
+
+test('call-blasting: both volunteers ring at once, one rejects, the other connects', function () {
+    fakeStaging();
+    $world = $this->world;
+    $answered = null;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$answered) {
+        if (fromCaller($world, $sid) && str_contains($twiml, 'digits="1"')) {
+            $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            $answered = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+            $world->heard($answered, 'You have a call from the helpline, press 1 to accept.');
+        } elseif (fromCaller($world, $sid) && str_contains($twiml, 'Pineapple')) {
+            $world->heard($answered, 'this is the rehearsal caller pineapple');
+        } elseif ($sid === $answered && str_contains($twiml, 'Watermelon')) {
+            $world->heard(array_key_first($world->calls), 'this is the rehearsal volunteer watermelon');
+        }
+    });
+
+    expect(rehearseScenario('call-blasting'))->toContain('### `call-blasting` — ✅ pass')
+        ->toContain('both volunteers rung at once (0.0s apart)')
+        ->toContain('volunteer 1 rejecting did not send the caller to voicemail');
+});
+
+test('gender-routing: each choice rings only that volunteer', function (bool $wrongToo) {
+    fakeStaging();
+    $world = $this->world;
+    $chose = [];
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$chose, $wrongToo) {
+        if (!fromCaller($world, $sid) || !preg_match('/digits="([12])"/', $twiml, $m)) {
+            return;
+        }
+        if (!isset($chose[$sid])) {
+            $chose[$sid] = true; // 1: someone to talk to
+            $world->heard($sid, 'Press one to talk to a man, press two to talk to a woman, press three to speak to either.');
+
+            return;
+        }
+        [$party, $number, $otherParty, $otherNumber] = $m[1] === '1'
+            ? ['volunteerMale', R_VOLUNTEER_MAN, 'volunteerFemale', R_VOLUNTEER_WOMAN]
+            : ['volunteerFemale', R_VOLUNTEER_WOMAN, 'volunteerMale', R_VOLUNTEER_MAN];
+        $world->heard($world->robotCall($party, R_HELPLINE, $number), 'You have a call from the helpline, press 1 to accept.');
+        if ($wrongToo) {
+            $world->later(5, fn () => $world->robotCall($otherParty, R_HELPLINE, $otherNumber));
+        }
+    });
+
+    $report = rehearseScenario('gender-routing');
+
+    if ($wrongToo) {
+        expect($report)->toContain('### `gender-routing` — ❌ fail')->toContain('Pressing 2 for a woman also dialed the other volunteer.');
+    } else {
+        expect($report)->toContain('### `gender-routing` — ✅ pass')
+            ->toContain('pressed 2 for a woman → only [volunteerFemale] was dialed')
+            ->toContain('pressed 1 for a man → only [volunteerMale] was dialed');
+    }
+})->with(['only the chosen volunteer' => false, 'both volunteers' => true]);
+
+test('caller-hangup-before-accept: a volunteer who answers after the caller hung up is told so and hung up on', function () {
+    fakeStaging();
+    $world = $this->world;
+    $robot = null;
+    $prompted = false;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$robot, &$prompted) {
+        if (fromCaller($world, $sid) && str_contains($twiml, 'digits="1"')) {
+            $robot = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
+            // With a ring delay the volunteer hasn't answered yet.
+            parse_str((string) parse_url($world->numbers[R_VOLUNTEER_MAN]->fields['voiceUrl'], PHP_URL_QUERY), $robotQuery);
+            $prompted = (int) ($robotQuery['delay'] ?? 0) === 0;
+            if ($prompted) {
+                $world->heard($robot, 'You have a call from the helpline, press 1 to accept.');
+            }
+        } elseif ($sid === $robot && str_contains($twiml, 'digits="1"')) {
+            $world->heard($robot, 'Sorry, the caller hung up.');
+            $world->setStatus($robot, 'completed');
+        }
+    });
+    $world->onHangUp(function (string $sid) use ($world, &$robot, &$prompted) {
+        if (fromCaller($world, $sid) && $robot !== null && !$prompted) {
+            $world->heard($robot, 'Sorry, the caller hung up.');
+            $world->setStatus($robot, 'completed');
+        }
+    });
+
+    expect(rehearseScenario('caller-hangup-before-accept'))->toContain('### `caller-hangup-before-accept` — ✅ pass')
+        ->toContain('volunteer answered, caller hung up, volunteer pressed 1 → heard "the caller hung up"')
+        ->toContain('caller hung up while the volunteer was ringing → on answering they heard "the caller hung up"');
+});
+
+test('admin-voicemail: the voicemail is listed, plays through /media, and deletes', function () {
+    $mp3 = 'ID3' . str_repeat("\x00", 400);
+    $deleted = false;
+    $listed = ['callsid' => 'CA0000000000000000000000000000vm1', 'from_number' => R_CALLER, 'event_time' => '2026-12-18 12:00:00',
+        'recording_url' => 'https://staging.ngrok.test/media?recording=RE1&signature=abc'];
+    fakeStaging([
+        R_ADMIN_URL . '/api/v1/voicemail*' => function ($request) use ($listed, &$deleted) {
+            if ($request->method() === 'DELETE') {
+                $deleted = true;
+
+                return Http::response(['message' => 'Voicemail deleted']);
+            }
+
+            return Http::response(['data' => $deleted ? [] : [$listed]]);
+        },
+        'https://staging.ngrok.test/media*' => Http::response($mp3, 200, ['Content-Type' => 'audio/mpeg']),
+    ]);
+
+    expect(rehearseScenario('admin-voicemail'))->toContain('### `admin-voicemail` — ✅ pass')
+        ->toContain('voicemail CA0000000000000000000000000000vm1 from [caller] listed for service body 1006')
+        ->toContain('Play: the recording streams through /media (mp3,')
+        ->toContain('Delete: Voicemail deleted; no longer listed');
+    Http::assertSent(fn ($request) => $request->method() === 'DELETE'
+        && str_starts_with($request->url(), R_ADMIN_URL . '/api/v1/voicemail/CA0000000000000000000000000000vm1'));
+});
+
+test('dialback: the volunteer calls back with the PIN and reaches the caller; a wrong PIN rings nobody', function () {
+    fakeStaging();
+    $world = $this->world;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world) {
+        $volunteer = $world->calls[$sid]->from === R_VOLUNTEER_MAN;
+        if (!$volunteer && str_contains($twiml, 'digits="1"')) {
+            $world->text(R_HELPLINE, R_VOLUNTEER_MAN, 'You have a call from the helpline. To call them back dial the helpline, press 9, then PIN: 1234567');
+        } elseif ($volunteer && str_contains($twiml, 'digits="9"')) {
+            $world->heard($sid, 'Please enter the dialback pin, followed by the pound sign.');
+        } elseif ($volunteer && str_contains($twiml, 'digits="1234567#"')) {
+            $world->heard($sid, 'Please wait while we connect your call.');
+            $world->robotCall('caller', R_HELPLINE, R_CALLER);
+        } elseif ($volunteer && str_contains($twiml, '#"')) {
+            $world->heard($sid, 'Invalid pin entry.');
+        }
+    });
+
+    expect(rehearseScenario('dialback'))->toContain('### `dialback` — ✅ pass')
+        ->toContain('volunteer 1 texted dialback PIN 1234567 when yap dialed them')
+        ->toContain('9 + PIN 1234567 → yap rang the original caller [caller] from the helpline')
+        ->toContain('a wrong PIN → "invalid pin entry", nobody rung');
 });

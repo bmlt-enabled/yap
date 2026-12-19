@@ -91,7 +91,9 @@ $holdsNumber = function (mixed $value) use (&$holdsNumber): bool {
         return false;
     }
 
-    return is_string($value) && preg_match('/\+?\d[\d\s().-]{8,}\d/', $value) === 1;
+    // A number can be written as an int (static $x = 15550003333;) too.
+    return (is_string($value) || is_int($value) || is_float($value))
+        && preg_match('/\+?\d[\d\s().-]{8,}\d/', (string) $value) === 1;
 };
 foreach ($settings as $name => $value) {
     if (!str_starts_with($name, 'mysql_') && $holdsNumber($value)) {

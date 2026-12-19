@@ -145,6 +145,12 @@ class FakeRehearsalWorld implements Telephony, Robot
         $this->event(['type' => 'transcript', 'call_sid' => $sid, 'text' => $text, 'party' => '']);
     }
 
+    /** Twilio fetches the custom-extensions greeting from the robot. */
+    public function toneFetched(): void
+    {
+        $this->event(['type' => 'tone']);
+    }
+
     /** Someone calls the robot number playing $party. Returns the new leg's SID. */
     public function robotCall(string $party, string $from, string $to, string $behaviour = 'listen'): string
     {

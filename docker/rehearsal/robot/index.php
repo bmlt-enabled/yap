@@ -80,6 +80,9 @@ switch ($action) {
         break;
 
     case 'tone':
+        append($log, eventFor('tone', $_GET, $params, microtime(true)));
+        // Fetched for every call, so each play is logged.
+        header('Cache-Control: no-store');
         header('Content-Type: audio/wav');
         echo tone();
         break;
