@@ -310,6 +310,9 @@ jobs:
       - name: Lint scripts
         run: shellcheck -S warning docker/rehearsal/*.sh docker/rehearsal/runner/*.sh
 
+      - name: Every path outside the checkout is mounted
+        run: docker/rehearsal/runner/wrapper-test.sh
+
       - name: Build the runner and list the scenarios
         run: |
           docker/rehearsal/rehearse-in-docker.sh --exec php artisan yap:rehearse --list | tee list.txt
@@ -330,6 +333,12 @@ jobs:
           docker/rehearsal/rehearse-in-docker.sh --release 5.0.0-beta7 2>&1 | tee refused.txt
           [[ "${PIPESTATUS[0]}" == 2 ]] || exit 1
           grep -q 'not configured, so it started nothing' refused.txt || exit 1
+          # A leftover snapshot outside the checkout is seen, and left alone.
+          mkdir ../snap && echo '{}' > ../snap/s.json
+          REHEARSAL_TWILIO_ACCOUNT_SID=fake REHEARSAL_TWILIO_AUTH_TOKEN=fake NGROK_AUTHTOKEN=fake REHEARSAL_SNAPSHOT=../snap/s.json \
+            docker/rehearsal/rehearse-in-docker.sh --release none --report-dir ../reports 2>&1 | tee leftover.txt
+          grep -q "an earlier run left the numbers' original configuration" leftover.txt || exit 1
+          [[ "$(cat ../snap/s.json)" == '{}' ]] || exit 1
           docker/rehearsal/rehearse-in-docker.sh --down || exit 1
           # Nothing it wrote to the checkout is root's.
           [[ -z "$(find . -user root -print -quit)" ]]

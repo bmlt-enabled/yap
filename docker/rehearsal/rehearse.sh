@@ -78,7 +78,8 @@ done
 # The numbers' original configuration, kept outside $WORK so nothing deletes
 # it until a restore has succeeded. CI sets REHEARSAL_SNAPSHOT under
 # runner.temp, where the workflow's always() step can restore from it.
-export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}"
+# rehearse-in-docker.sh passes the path it mounted, which wins over the env file.
+export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT_RESOLVED:-${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}}"
 # Absolute: yap:rehearse writes it from src/, while this script checks for it
 # and restores from it here. A relative path would name two different files,
 # and an interrupted run would silently skip the restore.
