@@ -108,6 +108,13 @@ REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
 # it until a restore has succeeded. CI sets REHEARSAL_SNAPSHOT under
 # runner.temp, where the workflow's always() step can restore from it.
 export REHEARSAL_SNAPSHOT="${REHEARSAL_SNAPSHOT:-$HERE/.work/number-snapshot.json}"
+# Absolute: yap:rehearse writes it from src/, while this script checks for it
+# and restores from it here. A relative path would name two different files,
+# and an interrupted run would silently skip the restore.
+case "$REHEARSAL_SNAPSHOT" in
+    /*) ;;
+    *) REHEARSAL_SNAPSHOT="$PWD/$REHEARSAL_SNAPSHOT" ;;
+esac
 if [[ -e "$REHEARSAL_SNAPSHOT" ]]; then
     echo "rehearse.sh: an earlier run left the numbers' original configuration in $REHEARSAL_SNAPSHOT." >&2
     echo "  Restore it first: (cd src && php artisan yap:rehearse --restore-numbers=$REHEARSAL_SNAPSHOT)" >&2
@@ -254,12 +261,16 @@ echo "== starting the staging environment ($LABEL)"
 tear_down_kept 2>/dev/null || true
 "${COMPOSE[@]}" up -d --build
 
-echo "== waiting for the install"
-for i in $(seq 1 120); do
+# Upgrade mode restores and migrates a real install's database first, which
+# takes longer the bigger it is. REHEARSAL_STARTUP_TIMEOUT (seconds) overrides.
+STARTUP_TIMEOUT="${REHEARSAL_STARTUP_TIMEOUT:-$([[ -n "$UPGRADE_CODE" ]] && echo 1200 || echo 240)}"
+echo "== waiting for the install (up to ${STARTUP_TIMEOUT}s)"
+tries=$(( (STARTUP_TIMEOUT + 1) / 2 ))
+for i in $(seq 1 "$tries"); do
     # grep -c reads to the end: -q would stop early and, under pipefail, the
     # cut-off log command would turn a match into a failure.
     "${COMPOSE[@]}" logs yap 2>/dev/null | grep -c "rehearsal: staging install up" >/dev/null && break
-    [[ "$i" -eq 120 ]] && { echo "rehearse.sh: the staging install did not come up" >&2; "${COMPOSE[@]}" logs yap | redact | tail -50; exit 1; }
+    [[ "$i" -eq "$tries" ]] && { echo "rehearse.sh: the staging install did not come up in ${STARTUP_TIMEOUT}s (REHEARSAL_STARTUP_TIMEOUT)" >&2; "${COMPOSE[@]}" logs yap | redact | tail -50; exit 1; }
     sleep 2
 done
 

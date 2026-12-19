@@ -42,16 +42,19 @@ class CustomExtensionsRehearsal extends BaseRehearsalScenario
             'override_custom_extensions' => [self::EXTENSION => $rehearsal->config->volunteerFemale],
             'override_en_US_custom_extensions_greeting' => $rehearsal->robot->toneUrl(),
         ]);
-        // custom-ext gathers for 15 seconds while the greeting (a one-second
-        // tone, nothing to transcribe) plays, so key the extension right away.
-        $caller->press(self::MENU_DIGIT . 'wwww' . self::EXTENSION . '#');
+        $caller->press(self::MENU_DIGIT);
 
+        // custom-ext plays the greeting (a one-second tone, nothing to
+        // transcribe) inside its 15-second Gather. Twilio fetching it from the
+        // robot is the sign that prompt is listening, however slow the tunnel
+        // was to get there: only then key the extension.
         $rehearsal->waitFor('Twilio to fetch the custom extensions greeting', 30, function () use ($rehearsal, $mark) {
             $rehearsal->refresh();
 
             return $rehearsal->events('tone', $mark)[0] ?? null;
         });
         $outcome->check('the custom extensions greeting played (Twilio fetched it from the robot)');
+        $caller->press(self::EXTENSION . '#');
 
         $ring = $rehearsal->waitForRobotCall('volunteerFemale', $mark);
         $this->expectCalledFromHelpline($rehearsal, $ring);

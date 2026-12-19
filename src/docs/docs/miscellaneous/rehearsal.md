@@ -128,6 +128,8 @@ Options:
 
 `php artisan yap:rehearse --list` lists the scenarios and the row each belongs to.
 
+`REHEARSAL_STARTUP_TIMEOUT` sets how many seconds staging gets to come up: 240 by default, 1200 with `--upgrade`, which restores and migrates the copy's database first. A path given in `REHEARSAL_SNAPSHOT` may be relative; it is taken from the folder you run the script in.
+
 ## Running it in GitHub Actions
 
 `.github/workflows/rehearsal.yml` is **manual only** (`workflow_dispatch`), never on pull requests, and runs one rehearsal at a time. Its inputs:
