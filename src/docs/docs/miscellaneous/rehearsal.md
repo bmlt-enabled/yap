@@ -25,9 +25,9 @@ It is opt-in, and a development tool. Nothing about it ships enabled on a live h
    - records the four numbers' Twilio configuration, then points them at staging
    - places calls and sends texts
    - checks what each party heard and received
+   - runs the Playwright admin spec (`src/e2e/rehearsal/`) against staging, as the `admin-ui` row
    - restores the numbers
-4. **Runs the Playwright admin spec** (`src/e2e/rehearsal/`) against staging.
-5. **Writes the report**, then tears everything down.
+4. **Writes the report**, then tears everything down.
 
 ### Robot phones
 
@@ -42,7 +42,7 @@ Checks compare transcripts with fuzzy keywords, so speech recognition noise does
 
 ## What each row checks
 
-The report has one row per checklist line, numbered as in the ticket. Row 0 is the install.
+The report has one row per checklist line, numbered as in the ticket. Row 0 is the install, and the last row, the admin UI in a browser, comes after the ticket's.
 
 | Row | Scenario(s) | Passes when |
 |---|---|---|
@@ -61,11 +61,12 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | blocklist | `blocklist` | A blocklisted caller is rejected and never reaches the menu. |
 | admin: voicemail, reports, health | `admin-voicemail`, `admin-reports`, `system-health` | The voicemail plays and deletes. Reports list every call above that yap records a call event for. The call detail records list a call only through its events, so two calls are not looked for: the blocklist's allowed call, which only reaches the menu, and the wrong-PIN dialback. System Health has no fail or warn checks, no pending schema changes, and no webhook 5xx since the run started. |
 | admin logins | `admin-logins` | Local admin login; BMLT login (with `REHEARSAL_BMLT_USERNAME`/`PASSWORD`; without them the row is incomplete); a temporary service-body admin sees only their service body. |
+| admin UI | `admin-ui` | The Playwright spec in `src/e2e/rehearsal/` passes in a browser: sign-in, reports (which need a call from the rows above) and System Health. It runs last. Without Playwright installed in `src/` the row is skipped, so the run is not a pass; `--no-admin-ui` leaves it out on purpose. |
 
 Retries and failures:
 
 - **One retry.** A row that fails once is retried. If it then passes, it reports **FLAKY**, not PASS.
-- **Every row stands alone,** with one exception. A row leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`. The exception is the admin row (voicemail, reports, health): it checks what the call rows left behind, so run it with them. `admin-voicemail` needs a voicemail from `voicemail-notifications` (or an earlier run), and `admin-reports` is skipped when no call was made.
+- **Every row stands alone,** with one exception. A row leaves no call up for the next one, and you can re-run a single row, for example `-- dialback blocklist`. The exceptions are the admin rows that check what the call rows left behind, so run them with those: the voicemail, reports and health row, and the admin UI row. `admin-voicemail` needs a voicemail from `voicemail-notifications` (or an earlier run), and `admin-reports` is skipped when no call was made.
 - **Only a full pass is a pass.** A row passes only when every one of its scenarios ran and passed. A row with a skipped scenario, a scenario that could not check part of what it covers (it says what, under "not checked"), or one only partly run (for example `-- meeting-search` without `voice-location-search`) is **incomplete**. The run exits non-zero unless every row that ran passed in full. The report's verdict line says the same as the exit code.
 - **Nothing else on the account is touched.** Cleanup hangs up the calls the harness placed, and ends only conferences that one of the four numbers is in. A live helpline's calls and conferences on the same account are left alone.
 - **A failing install still runs the rest.** If the fresh install fails (see [Known findings](#known-findings)), the harness gets the schema up the way `artisan` would, says so in the report, and runs the other rows. Row 0 still fails.
@@ -79,7 +80,7 @@ The rehearsal needs four numbers on one account: a helpline, a caller, and two v
 - **Register the two numbers that send texts.** Only two numbers send SMS: the helpline (yap texts callers, volunteers and the primary contact from it) and the caller (it texts the helpline). US carriers block texts from a number that isn't on a verified A2P 10DLC campaign (error 30034), so put both in a Messaging Service with a verified campaign. The volunteers only receive texts, so they need no campaign. Before the first scenario, the harness reports each sender's messaging service and campaign status in the run's notes, with a warning if one isn't verified.
 - **Accept the AI/ML addendum.** Real-time transcription needs it (Console → Voice → Settings → *Predictive and Generative AI/ML Features Addendum*).
 - **Let the numbers handle their own texts.** If the numbers are in a Messaging Service, set its incoming messages to *Defer to sender's webhook*. Otherwise the service's webhook gets the texts sent to the helpline, and the SMS meeting search row can't run. The harness checks this and skips that row, saying why. Rows where yap only sends texts (dialback, voicemail) still run.
-- **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
+- **Protect every live number.** List any live helpline on the same account in `REHEARSAL_PROTECTED_NUMBERS`, in E.164 (`+15551234567`) and separated by commas. An entry in any other form would protect nothing, so the rehearsal refuses to start on one. The rehearsal refuses to run if one of its four numbers is protected, isn't on the account, or is a trunk number.
 
 The harness only ever changes the four numbers it is given, and only these fields: voice and SMS URL and method, fallback, status callback, and the TwiML App SID. Each number Twilio finds must be exactly the one configured (Twilio's lookup also matches partial numbers) and not a protected number. The harness writes each number's current values to a snapshot file **before** changing anything, and restores them at the end, whether the run passes, fails or is interrupted:
 
@@ -106,7 +107,7 @@ You need an [ngrok](https://ngrok.com) account (`NGROK_AUTHTOKEN`). A static dom
 
 ## Running it locally
 
-You need Docker, PHP 8.3+ with Composer dependencies installed in `src/`, and (for the admin spec) `npm ci` and `npx playwright install chromium` in `src/`.
+You need Docker, PHP 8.3+ with Composer dependencies installed in `src/`, and (for the `admin-ui` row) `npm ci` and `npx playwright install chromium` in `src/`. Without them that row is skipped and the run is not a pass, unless you pass `--no-admin-ui`.
 
 1. Copy `docker/rehearsal/rehearsal.env.example` to `~/.yap-rehearsal.env`, **outside the repository**, and fill it in. Another path works too, through `REHEARSAL_ENV_FILE`.
 2. Run:
@@ -121,7 +122,7 @@ Options:
 |---|---|
 | `--release <tag\|url\|zip>` | The build to rehearse. |
 | `--report-dir <dir>` | Where results go (default `./rehearsal-<timestamp>`). |
-| `--no-admin-ui` | Skip the Playwright admin spec. |
+| `--no-admin-ui` | Leave out the `admin-ui` row (the Playwright spec). A single row re-run, such as `-- install`, leaves it out anyway. |
 | `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`, and it stays public through ngrok. Its work folder under `docker/rehearsal/.work/` keeps the release zip and, with `--upgrade`, the copy's database dump and code. Remove all of it with `docker/rehearsal/rehearse.sh --down` (the next run also does). |
 | `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
 
@@ -146,7 +147,7 @@ Restrict the environment to protected branches or to required reviewers. The wor
 Each run writes:
 
 - `rehearsal-report.md`: the verdict, the table of rows (pass / fail / flaky / skipped / incomplete) with each row's checks, and the evidence folded under it. It is also added to the job summary.
-- `rehearsal-junit.xml`, and `admin-ui-junit.xml` for the admin spec.
+- `rehearsal-junit.xml`, and `admin-ui-junit.xml` with the admin spec's own test cases (redacted) when the `admin-ui` row ran.
 - `staging-apache.log` and `staging-laravel.log`, from the staging container.
 - `database-upgrade.json`, in upgrade mode only.
 
@@ -156,7 +157,7 @@ Everything is redacted before it is written:
 - The account SID becomes `AC[account]`.
 - Every secret the staging install is given becomes `[secret]`: the auth token, robot token and passwords, the BMLT login, the Google Maps key (yap puts it in request URLs, which end up in error messages; in upgrade mode, the key the install actually uses) and the ngrok token.
 
-Playwright's own output never reaches the report. For every failed test it writes `error-context.md`, a snapshot of the page, which can hold what was typed into the sign-in form (passwords included) and the call records' phone numbers. `rehearse.sh` keeps that output in its work folder, which is deleted and never uploaded, and puts only the redacted JUnit file in the report. Screenshots and traces are off unless `REHEARSAL_SCREENSHOTS` is set. The admin spec also empties the password field when a sign-in fails.
+Playwright's own output never reaches the report. For every failed test it writes `error-context.md`, a snapshot of the page, which can hold what was typed into the sign-in form (passwords included) and the call records' phone numbers. The `admin-ui` row keeps that output in a temporary folder that it always deletes, and puts only the redacted JUnit file in the report. Screenshots and traces are off unless `REHEARSAL_SCREENSHOTS` is set. The admin spec also empties the password field when a sign-in fails.
 
 ## Cost
 
@@ -181,7 +182,7 @@ The staging container:
 
 1. unpacks the old code
 2. restores the dump into its own MariaDB 10.6. MySQL 8's `utf8mb4_0900_ai_ci` collation, which MariaDB before 11.4 doesn't know, is rewritten to `utf8mb4_unicode_ci`, as the repository's own upgrade test does.
-3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Sessions are cleared. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
+3. locks every real account out before anything is served (ngrok makes staging public from its first request): each user keeps its row, so the upgrade migrates real rows, but its password becomes the hash of a random value nobody knows. Dialback PINs (yap's `sessions` table) are cleared too. Only the rehearsal admin, added afterwards, can sign in. BMLT logins go to the rehearsal's root server, not the old one.
 4. replaces the code with the release
 5. writes `config.php` from the old one, minus anything that reaches a real person or account:
    - the database, email (Mailpit), Twilio account and BMLT root server are the rehearsal's, and so is the Google Maps key when `REHEARSAL_GOOGLE_MAPS_API_KEY` is set (otherwise the old install's key is kept, and redacted like the rehearsal's)
@@ -192,7 +193,7 @@ The staging container:
    - every service body's call handling, volunteers, groups and setting overrides (including per-service-body Twilio credentials)
    - call records (dialback rings a caller found by PIN there)
    - conference participants, chat sessions and alerts
-   - again, every real account's password, API tokens and sessions
+   - again, every real account's password, its API tokens, and the dialback PINs
 
    The tables stay, upgraded. Only their rows go.
 

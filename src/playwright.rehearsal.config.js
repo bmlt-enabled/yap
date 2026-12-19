@@ -2,7 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The admin UI half of the release rehearsal (#1685): e2e/rehearsal/ against
 // an install someone else started, such as the yap:rehearse staging
-// environment (docker/rehearsal/rehearse.sh). Unlike playwright.config.js it
+// environment, whose admin-ui row runs it (php artisan yap:rehearse, started
+// by docker/rehearsal/rehearse.sh). Unlike playwright.config.js it
 // starts no server, seeds nothing and never resets a database.
 //
 //   BASE_URL=http://127.0.0.1:8080 \
@@ -30,9 +31,9 @@ export default defineConfig({
   use: {
     baseURL: process.env.BASE_URL,
     // Screenshots and traces of a live install show its call records, phone
-    // numbers included. Opt in locally. rehearse.sh keeps the output
-    // directory (and the error-context.md page snapshots Playwright writes
-    // for failed tests) out of the uploaded report either way.
+    // numbers included. Opt in locally. yap:rehearse's admin-ui row keeps the
+    // output directory (and the error-context.md page snapshots Playwright
+    // writes for failed tests) in a temporary folder it deletes either way.
     trace: process.env.REHEARSAL_SCREENSHOTS ? 'retain-on-failure' : 'off',
     screenshot: process.env.REHEARSAL_SCREENSHOTS ? 'only-on-failure' : 'off',
     // A free ngrok domain shows browsers an interstitial page; this skips it.

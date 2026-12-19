@@ -46,6 +46,24 @@ describe('RehearsalConfig', function () {
             ->toContain('REHEARSAL_VOLUNTEER_MALE_NUMBER is listed in REHEARSAL_PROTECTED_NUMBERS');
     });
 
+    test('refuses a protected entry that would protect nothing, naming it by position only', function (string $list) {
+        putenv("REHEARSAL_PROTECTED_NUMBERS={$list}");
+        try {
+            $problems = implode("\n", RehearsalConfig::fromEnvironment()->problems());
+        } finally {
+            putenv('REHEARSAL_PROTECTED_NUMBERS');
+        }
+
+        expect($problems)->toContain('Entry 2 of REHEARSAL_PROTECTED_NUMBERS is not an E.164 number')
+            ->not->toContain('Entry 1 of')
+            ->not->toContain('919');
+    })->with([
+        'no plus' => '+15550000100,19195550100',
+        'US format' => '+15550000100,(919) 555-0100',
+        'dashes' => '+15550000100, 919-555-0100',
+        'space instead of a comma' => '+15550000100,+19195550199 +19195550100',
+    ]);
+
     test('needs the public https URL', function () {
         expect(implode("\n", rehearsalConfig(['baseUrl' => 'http://127.0.0.1:8080'])->problems()))->toContain('https://');
     });
@@ -154,6 +172,22 @@ describe('Redactor', function () {
     });
 });
 
+describe('AdminUiRehearsal', function () {
+    test('reads each test case from Playwright\'s JUnit file: passed, failed or skipped', function () {
+        $xml = '<testsuites><testsuite><testcase name="a"/><testcase name="b"><failure message="boom">trace</failure></testcase>'
+            . "<testcase name=\"c\"><failure>first line\nsecond</failure></testcase>"
+            . '<testcase name="d"><skipped/></testcase></testsuite></testsuites>';
+
+        expect(\App\Rehearsal\Scenarios\AdminUiRehearsal::testsIn($xml))->toBe([
+            ['name' => 'a', 'failure' => null, 'skipped' => false],
+            ['name' => 'b', 'failure' => 'boom', 'skipped' => false],
+            ['name' => 'c', 'failure' => 'first line', 'skipped' => false],
+            ['name' => 'd', 'failure' => null, 'skipped' => true],
+        ])->and(\App\Rehearsal\Scenarios\AdminUiRehearsal::testsIn(''))->toBe([])
+            ->and(\App\Rehearsal\Scenarios\AdminUiRehearsal::testsIn('not xml'))->toBe([]);
+    });
+});
+
 describe('Report', function () {
     $report = fn (array $statuses) => new Report(array_map(
         fn (string $scenario, string $status) => new ScenarioResult($scenario, $scenario, $status, new Outcome()),
@@ -225,7 +259,7 @@ describe('RehearsalRegistry', function () {
                 expect($all)->toHaveKey($scenario);
             }
         }
-        expect(RehearsalRegistry::ROWS)->toHaveCount(15) // section 2's fourteen, after the install
+        expect(RehearsalRegistry::ROWS)->toHaveCount(16) // section 2's fourteen, after the install and before the admin UI
             ->and(array_key_first(RehearsalRegistry::ROWS))->toBe('install');
     });
 
