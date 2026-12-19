@@ -100,4 +100,4 @@ WebChat notifies on-shift volunteers via SMS (blasting). The first volunteer to 
 ## Related topics
 
 - [Sanctum API access](./sanctum-api-access) — admin API authentication (not used by public widgets)
-- [Upgrading from Yap 4.x to Yap 5.x](./upgrading-from-yap-4x-to-yap-5x) — section 11 on experimental flags
+- [Upgrading from Yap 4.x to Yap 5.x](./upgrading-from-yap-4x-to-yap-5x#webchat-and-webrtc) — WebChat and WebRTC default off in 5.0
