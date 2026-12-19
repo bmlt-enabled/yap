@@ -1,5 +1,8 @@
 # Release Notes
 
+### 4.5.5 (UNRELEASED)
+* Volunteers with a 24/7 shift are now routed calls in the last minute of the day. The **24/7** button saves each day's shift as 12:00 AM to 11:59 PM, and routing ended it at 23:59:00, so a helpline with only 24/7 volunteers had nobody on shift until midnight and calls usually went to voicemail. A shift that ends at 11:59 PM now runs until midnight. Saved shifts don't need to be changed, and every other end time works as before. [#1717] [#1719]
+
 ### 4.5.4 (December 8, 2026)
 * Added a **Restore hidden voicemails** button to the admin **Voicemail** page, so restoring needs no shell access or `php artisan`. Before 4.5.3, Delete only hid a voicemail in Yap and left its recording in Twilio. When a service body has voicemails like that, its Voicemail page shows how many and offers the button; it asks for confirmation, then puts them back on the list, and deleting them there removes the recordings from Twilio. Only admins of that service body can restore. Voicemails deleted by 4.5.3 come back too, because 4.5.3 marked them the same way; delete them again and they go (a recording Twilio has already removed still disappears from Yap). Voicemails deleted from now on are marked as deleted from Twilio and are never offered for restore. [#1706]
 * Fixed **Restore hidden voicemails** timing out in the browser on large or older databases (where the call history tables still use the pre-Laravel character set). The restore finished on the server, but the page reported an error. If a restore request does time out, the page now reloads to show the real list instead of only an error. [#1708]
