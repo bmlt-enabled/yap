@@ -6,7 +6,7 @@ Yap 5.x uses [Laravel Sanctum](https://laravel.com/docs/sanctum) bearer tokens f
 
 Every permission check uses the token's user only: its `is_admin` flag, permissions and service bodies. The session cookie is not a credential and grants nothing. A request without a token is `401`, with or without a session cookie.
 
-For the high-level upgrade summary, see [Upgrading from Yap 4.x to Yap 5.x](./upgrading-from-yap-4x-to-yap-5x) section 8.
+For the high-level upgrade summary, see [Sanctum API auth](./upgrading-from-yap-4x-to-yap-5x#sanctum-api-auth) in the 4.x → 5.x upgrade guide.
 
 ## Obtain a token
 
