@@ -118,6 +118,24 @@ test('a BMLT user token cannot manage users', function () {
     ])->assertStatus(404);
 });
 
+// --- bmlt_auth: BMLT logins can be turned off ---------------------------------
+
+test('with bmlt_auth off, a BMLT login is refused without asking BMLT, and a local admin still logs in', function () {
+    $settings = new \App\Services\SettingsService();
+    $settings->set('bmlt_auth', false);
+    app()->instance(\App\Services\SettingsService::class, $settings);
+    createLocalAdmin('local_admin', 'local-password');
+
+    $this->postJson('/api/v1/login', ['username' => BMLT_USER, 'password' => BMLT_PASSWORD])
+        ->assertStatus(401);
+    expect(bmltLoginCalls())->toBe(0)
+        ->and(DB::table('personal_access_tokens')->count())->toBe(0);
+
+    $this->postJson('/api/v1/login', ['username' => 'local_admin', 'password' => 'local-password'])
+        ->assertStatus(200)
+        ->assertJsonPath('user.is_admin', 1);
+});
+
 // --- 2. Every BMLT login is checked against BMLT -----------------------------
 
 test('every BMLT login checks the password with BMLT', function () {
