@@ -193,7 +193,7 @@ test('the BMLT Geo key is never shown in the settings list', function () {
 
 // --- errors ------------------------------------------------------------------
 
-test('BMLT Geo errors become a status and message that say what to do', function ($response, string $status, string $message) {
+test('BMLT Geo errors without a code (a server older than geo-api#1) still get a status and message', function ($response, string $status, string $message) {
     Http::fake(['*geo.aws.bmlt.app/api/geocode*' => $response]);
     useBmltGeo();
 
@@ -209,10 +209,65 @@ test('BMLT Geo errors become a status and message that say what to do', function
     'bad request' => [fn () => Http::response(['message' => 'The selected region is invalid.'], 422), 'INVALID_REQUEST', 'HTTP 422: The selected region is invalid.'],
     'rate limited' => [fn () => Http::response(['message' => 'Too many requests.'], 429, ['Retry-After' => '42']), 'OVER_QUERY_LIMIT', 'Try again in 42 seconds.'],
     'upstream quota' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding quota exceeded. Please retry later.'], 503, ['Retry-After' => '60']), 'OVER_QUERY_LIMIT', 'BMLT Geo is temporarily unavailable (HTTP 503: Upstream geocoding quota exceeded. Please retry later.). Try again in 60 seconds.'],
-    'lookup already in progress' => [fn () => Http::response(['status' => 'error', 'reason' => 'Geocoding this request is already in progress. Please retry shortly.'], 503, ['Retry-After' => '1']), 'OVER_QUERY_LIMIT', 'BMLT Geo is temporarily unavailable (HTTP 503: Geocoding this request is already in progress. Please retry shortly.). Try again in 1 seconds.'],
-    'upstream error' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding service error: UNKNOWN_ERROR'], 502), 'UNKNOWN_ERROR', 'BMLT Geo returned HTTP 502: Upstream geocoding service error'],
+    'lookup already in progress' => [fn () => Http::response(['status' => 'error', 'reason' => 'Geocoding this request is already in progress. Please retry shortly.'], 503, ['Retry-After' => '1']), 'OVER_QUERY_LIMIT', 'BMLT Geo is temporarily unavailable (HTTP 503: Geocoding this request is already in progress. Please retry shortly.). Try again in 1 second.'],
+    'upstream error' => [fn () => Http::response(['status' => 'error', 'reason' => 'Upstream geocoding service error: UNKNOWN_ERROR'], 502), 'UNKNOWN_ERROR', 'BMLT Geo returned an error (HTTP 502: Upstream geocoding service error'],
     'not JSON' => [fn () => Http::response('<html>gateway</html>', 200), 'UNREADABLE_RESPONSE', 'not JSON'],
 ]);
+
+// The bodies bmlt-enabled/geo-api sends since geo-api#1 (aa35034c): the same
+// HTTP statuses and text as before, plus a stable `code`.
+test('BMLT Geo error codes pick the message, and the HTTP status picks the status', function (string $path, $response, string $status, string $code, string $message) {
+    Http::fake(['*geo.aws.bmlt.app/*' => $response]);
+    useBmltGeo();
+
+    $result = $path === 'geocode'
+        ? app(GeoProvider::class)->geocode('Raleigh, NC')
+        : app(GeoProvider::class)->timezone('0', '-150');
+    $text = $path === 'geocode' ? $result->error_message : $result->errorMessage;
+
+    expect($result->status)->toBe($status)
+        ->and($result->bmlt_geo_code)->toBe($code)
+        ->and($text)->toBe($message)
+        ->and($text)->not->toContain(FAKE_GEO_KEY);
+})->with([
+    'missing key' => ['geocode', fn () => Http::response(['code' => 'api_key_missing', 'message' => 'API key required.'], 401), 'REQUEST_DENIED', 'api_key_missing',
+        'BMLT Geo rejected the API key (HTTP 401 api_key_missing: API key required.). Check bmlt_geo_api_key.'],
+    'invalid key' => ['geocode', fn () => Http::response(['code' => 'api_key_invalid', 'message' => 'Invalid or revoked API key.'], 401), 'REQUEST_DENIED', 'api_key_invalid',
+        'BMLT Geo rejected the API key (HTTP 401 api_key_invalid: Invalid or revoked API key.). Check bmlt_geo_api_key, or create a new key in BMLT Geo if it was revoked.'],
+    'account not approved' => ['geocode', fn () => Http::response(['code' => 'account_not_approved', 'message' => 'Your account has not been approved yet.'], 403), 'REQUEST_DENIED', 'account_not_approved',
+        'BMLT Geo refused the API key (HTTP 403 account_not_approved: Your account has not been approved yet.). The BMLT Geo account has not been approved yet; a BMLT Geo admin approves new accounts by hand.'],
+    'email not verified' => ['geocode', fn () => Http::response(['code' => 'email_not_verified', 'message' => 'Your email address has not been verified.'], 403), 'REQUEST_DENIED', 'email_not_verified',
+        "BMLT Geo refused the API key (HTTP 403 email_not_verified: Your email address has not been verified.). Verify the BMLT Geo account's email address with the link BMLT Geo sent."],
+    'validation failed' => ['geocode', fn () => Http::response(['code' => 'validation_failed', 'message' => 'The selected region is invalid.', 'errors' => ['region' => ['The selected region is invalid.']]], 422), 'INVALID_REQUEST', 'validation_failed',
+        'BMLT Geo could not answer the request (HTTP 422 validation_failed: The selected region is invalid.). Check location_lookup_bias.'],
+    'no time zone there' => ['timezone', fn () => Http::response(['status' => 'error', 'code' => 'timezone_not_found', 'reason' => 'No timezone data available for this location.'], 422), 'INVALID_REQUEST', 'timezone_not_found',
+        'BMLT Geo has no time zone for that location (HTTP 422 timezone_not_found: No timezone data available for this location.).'],
+    'key rate limited' => ['geocode', fn () => Http::response(['code' => 'key_rate_limited', 'message' => 'Too many requests.'], 429, ['Retry-After' => '42']), 'OVER_QUERY_LIMIT', 'key_rate_limited',
+        'BMLT Geo rate limit reached for this API key (HTTP 429 key_rate_limited: Too many requests.). Try again in 42 seconds.'],
+    'account rate limited' => ['timezone', fn () => Http::response(['code' => 'account_rate_limited', 'message' => 'Account rate limit exceeded.'], 429, ['Retry-After' => '7']), 'OVER_QUERY_LIMIT', 'account_rate_limited',
+        'BMLT Geo rate limit reached for this BMLT Geo account, across all its keys (HTTP 429 account_rate_limited: Account rate limit exceeded.). Try again in 7 seconds.'],
+    'upstream quota exceeded' => ['geocode', fn () => Http::response(['status' => 'error', 'code' => 'upstream_quota_exceeded', 'reason' => 'Upstream geocoding quota exceeded. Please retry later.'], 503, ['Retry-After' => '60']), 'OVER_QUERY_LIMIT', 'upstream_quota_exceeded',
+        "BMLT Geo's Google quota is used up, for every BMLT Geo user, not just this key (HTTP 503 upstream_quota_exceeded: Upstream geocoding quota exceeded. Please retry later.). Try again in 60 seconds."],
+    'lookup in progress' => ['geocode', fn () => Http::response(['status' => 'error', 'code' => 'lookup_in_progress', 'reason' => 'Geocoding this request is already in progress. Please retry shortly.'], 503, ['Retry-After' => '1']), 'OVER_QUERY_LIMIT', 'lookup_in_progress',
+        'BMLT Geo was already looking up the same location for another request (HTTP 503 lookup_in_progress: Geocoding this request is already in progress. Please retry shortly.). The next try is answered from its cache. Try again in 1 second.'],
+    'upstream error' => ['geocode', fn () => Http::response(['status' => 'error', 'code' => 'upstream_error', 'reason' => 'Upstream geocoding service error: UNKNOWN_ERROR'], 502), 'UNKNOWN_ERROR', 'upstream_error',
+        'BMLT Geo got an error from Google (HTTP 502 upstream_error: Upstream geocoding service error: UNKNOWN_ERROR). This is usually temporary.'],
+    'upstream invalid response' => ['timezone', fn () => Http::response(['status' => 'error', 'code' => 'upstream_invalid_response', 'reason' => 'Upstream geocoding service returned an invalid response.'], 502), 'UNKNOWN_ERROR', 'upstream_invalid_response',
+        'BMLT Geo got an unreadable answer from Google (HTTP 502 upstream_invalid_response: Upstream geocoding service returned an invalid response.). This is usually temporary.'],
+    'upstream timeout' => ['geocode', fn () => Http::response(['status' => 'error', 'code' => 'upstream_timeout', 'reason' => 'Upstream geocoding service did not respond in time.'], 504), 'UNKNOWN_ERROR', 'upstream_timeout',
+        'BMLT Geo got no answer from Google in time (HTTP 504 upstream_timeout: Upstream geocoding service did not respond in time.). This is usually temporary.'],
+]);
+
+test('a BMLT Geo error code Yap does not know yet falls back to the message for its HTTP status', function () {
+    Http::fake(['*geo.aws.bmlt.app/*' => Http::response(['code' => 'some_future_code', 'message' => 'Something new.'], 403)]);
+    useBmltGeo();
+
+    $result = app(GeoProvider::class)->geocode('Raleigh, NC');
+
+    expect($result->status)->toBe('REQUEST_DENIED')
+        ->and($result->bmlt_geo_code)->toBe('some_future_code')
+        ->and($result->error_message)->toBe("BMLT Geo refused the API key (HTTP 403 some_future_code: Something new.). A BMLT Geo admin approves new accounts by hand, and the account's email address must be verified.");
+});
 
 test('an unreachable BMLT Geo is reported, not thrown', function () {
     Http::fake(['*geo.aws.bmlt.app/*' => Http::failedConnection('cURL error 28: Operation timed out')]);

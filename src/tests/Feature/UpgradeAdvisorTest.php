@@ -330,9 +330,12 @@ test('System Health reports a BMLT Geo key problem by name', function (int $http
         ->and($response['message'])->toContain('https://yap.bmlt.app/general/geocoding-providers')
         ->and($response['message'])->not->toContain('Google');
 })->with([
-    'invalid key' => [401, '{"message":"Invalid or revoked API key."}', 'BMLT Geo rejected the API key (HTTP 401: Invalid or revoked API key.)'],
-    'unapproved account' => [403, '{"message":"Your account has not been approved yet."}', 'BMLT Geo refused the API key (HTTP 403: Your account has not been approved yet.)'],
-    'bad region' => [422, '{"message":"The selected region is invalid."}', 'HTTP 422: The selected region is invalid.'],
+    'invalid key' => [401, '{"code":"api_key_invalid","message":"Invalid or revoked API key."}', 'BMLT Geo rejected the API key (HTTP 401 api_key_invalid: Invalid or revoked API key.)'],
+    'unapproved account' => [403, '{"code":"account_not_approved","message":"Your account has not been approved yet."}', 'The BMLT Geo account has not been approved yet'],
+    'unverified email' => [403, '{"code":"email_not_verified","message":"Your email address has not been verified."}', "Verify the BMLT Geo account's email address"],
+    'bad region' => [422, '{"code":"validation_failed","message":"The selected region is invalid.","errors":{"region":["The selected region is invalid."]}}', 'HTTP 422 validation_failed: The selected region is invalid.). Check location_lookup_bias.'],
+    // A BMLT Geo server older than geo-api#1 sends no code.
+    'invalid key, no code' => [401, '{"message":"Invalid or revoked API key."}', 'BMLT Geo rejected the API key (HTTP 401: Invalid or revoked API key.)'],
 ]);
 
 test('System Health reports a missing BMLT Geo key as a missing required setting', function () {
@@ -371,9 +374,9 @@ test('System Health reports a BMLT Geo time zone failure', function () {
         ->and($response['message'])->toContain('HTTP 403');
 });
 
-test('a BMLT Geo rate limit is a System Health warning, not a failure', function () {
+test('a BMLT Geo rate limit or busy lookup is a System Health warning, not a failure', function (int $httpStatus, string $body, string $retryAfter, string $warning) {
     Http::fake([
-        'geo-busy.test/api/geocode*' => Http::response('{"message":"Too many requests."}', 429, ['Retry-After' => '30']),
+        'geo-busy.test/api/geocode*' => Http::response($body, $httpStatus, ['Retry-After' => $retryAfter]),
         'geo-busy.test/api/timezone*' => Http::response(FakeHttp::fixture('bmlt-geo/timezone.json')),
     ]);
     $settings = bmltGeoSettings('geo-busy.test');
@@ -384,9 +387,16 @@ test('a BMLT Geo rate limit is a System Health warning, not a failure', function
         ->assertJson([
             "status" => true,
             "message" => "Ready To Yap!",
-            "warnings" => "BMLT Geo geocoding check: BMLT Geo rate limit reached for this API key (HTTP 429). Try again in 30 seconds.",
+            "warnings" => "BMLT Geo geocoding check: " . $warning,
         ]);
-});
+})->with([
+    'key rate limited' => [429, '{"code":"key_rate_limited","message":"Too many requests."}', '30',
+        'BMLT Geo rate limit reached for this API key (HTTP 429 key_rate_limited: Too many requests.). Try again in 30 seconds.'],
+    'upstream quota exceeded' => [503, '{"status":"error","code":"upstream_quota_exceeded","reason":"Upstream geocoding quota exceeded. Please retry later."}', '60',
+        "BMLT Geo's Google quota is used up, for every BMLT Geo user, not just this key (HTTP 503 upstream_quota_exceeded: Upstream geocoding quota exceeded. Please retry later.). Try again in 60 seconds."],
+    'lookup in progress' => [503, '{"status":"error","code":"lookup_in_progress","reason":"Geocoding this request is already in progress. Please retry shortly."}', '1',
+        'BMLT Geo was already looking up the same location for another request (HTTP 503 lookup_in_progress: Geocoding this request is already in progress. Please retry shortly.). The next try is answered from its cache. Try again in 1 second.'],
+]);
 
 test('System Health rejects an unknown geocoding_provider', function () {
     $settings = new SettingsService();

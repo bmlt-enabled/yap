@@ -67,6 +67,9 @@ const YAP_REHEARSAL_CONFIG_DEFAULTS = [
 const YAP_REHEARSAL_CONFIG_DROPPED = [
     'custom_extensions', 'fallback_number', 'helpline_fallback', 'helpline_bmlt_root_server', 'sms_blackhole',
     'twilio_api_key', 'twilio_api_secret', 'twilio_twiml_app_sid', 'bmlt_username', 'bmlt_password',
+    // A key for BMLT Geo, a real service; geocoding_provider is reset to
+    // Google below, which uses the rehearsal's own key (forced above).
+    'bmlt_geo_api_key',
 ];
 
 // Reset to yap's default in upgrade mode. The rows follow yap's default call
@@ -91,6 +94,7 @@ const YAP_REHEARSAL_CONFIG_RESET = [
     'timezone_default', 'result_count_max', 'meeting_search_radius', 'helpline_search_radius', 'meeting_result_sort',
     'call_routing_filter', 'custom_query', 'custom_geocoding', 'ignore_formats', 'include_unpublished', 'grace_minutes',
     'service_body_id', 'service_body_config_id', 'tomato_helpline_routing', 'tomato_meeting_search', 'tomato_url',
+    'geocoding_provider', 'bmlt_geo_url',
     // What is texted, and who may call or text.
     'time_format', 'include_format_details', 'include_distance_details', 'include_location_text', 'include_map_link',
     'sms_ask', 'sms_disable', 'sms_combine', 'sms_summary_page', 'sms_helpline_keyword', 'sms_bias_bypass',

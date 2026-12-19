@@ -82,17 +82,20 @@ The caller's location can still reach the log in three cases, all older than BML
 
 If the time zone lookup fails during a voice meeting search, Yap doesn't guess the time zone: the search fails and the caller is sent to the helpline fallback, as with any other failed search.
 
-System Health shows these messages for BMLT Geo:
+System Health shows these messages for BMLT Geo. Each one quotes the HTTP status and BMLT Geo's error code (such as `lookup_in_progress`), so you can tell the cases apart and quote them to the BMLT Geo admins. A BMLT Geo server that predates error codes, such as an older self-hosted one, gets the same advice by HTTP status alone.
 
 | System Health says | What to do |
 |---|---|
 | No BMLT Geo API key is set | Set `$bmlt_geo_api_key` or `BMLT_GEO_API_KEY`. |
-| BMLT Geo rejected the API key (HTTP 401) | The key is wrong or was revoked. Create a new one in BMLT Geo. |
-| BMLT Geo refused the API key (HTTP 403) | The account isn't approved yet, or its email address isn't verified. |
-| BMLT Geo could not answer the request (HTTP 422) | Usually an unsupported two-letter code in `location_lookup_bias`. The message gives BMLT Geo's reason. |
-| BMLT Geo rate limit reached (HTTP 429), or temporarily unavailable (HTTP 503) | A warning, not a failure: lookups work again after the time shown. A 503 means Google's quota behind BMLT Geo is used up, or the same lookup was already in progress; the message gives BMLT Geo's reason. If a 429 happens often, ask the BMLT Geo admins about your key's limit. |
+| BMLT Geo rejected the API key (HTTP 401 `api_key_invalid` or `api_key_missing`) | The key is wrong or was revoked. Create a new one in BMLT Geo. |
+| BMLT Geo refused the API key (HTTP 403 `account_not_approved`) | The account isn't approved yet. A BMLT Geo admin approves new accounts by hand. |
+| BMLT Geo refused the API key (HTTP 403 `email_not_verified`) | Verify the account's email address with the link BMLT Geo sent. |
+| BMLT Geo could not answer the request (HTTP 422 `validation_failed`) | Usually an unsupported two-letter code in `location_lookup_bias`. The message gives BMLT Geo's reason. |
+| BMLT Geo rate limit reached (HTTP 429 `key_rate_limited` or `account_rate_limited`) | A warning, not a failure: lookups work again after the time shown. `key_rate_limited` is this key's limit; `account_rate_limited` is the limit for all of your account's keys together. If it happens often, ask the BMLT Geo admins about your limits. |
+| BMLT Geo's Google quota is used up (HTTP 503 `upstream_quota_exceeded`) | A warning. It affects every BMLT Geo user, not just you, and clears on its own (usually within a minute). Nothing to change on your side. |
+| BMLT Geo was already looking up the same location (HTTP 503 `lookup_in_progress`) | A warning. Another request for the same place was in flight; the next try is answered from BMLT Geo's cache. Nothing to change. |
 | BMLT Geo found no match for the test address | A warning. Check that `location_lookup_bias` names your country. |
-| BMLT Geo returned HTTP 502, 504 or another status | BMLT Geo reached Google but got an error (502) or no answer in time (504), or failed itself. Usually temporary: check System Health again in a few minutes. If it persists, tell the BMLT Geo admins, quoting the message. |
+| BMLT Geo got an error, an unreadable answer or no answer in time from Google (HTTP 502 `upstream_error` or `upstream_invalid_response`, HTTP 504 `upstream_timeout`) | Usually temporary: check System Health again in a few minutes. If it persists, tell the BMLT Geo admins, quoting the message. |
 | Could not reach BMLT Geo | The server can't connect to `https://geo.aws.bmlt.app`. Check its outbound network access or firewall. |
 | Unknown geocoding_provider | `$geocoding_provider` must be `google` or `bmlt_geo`. |
 
