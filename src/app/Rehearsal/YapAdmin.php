@@ -26,7 +26,10 @@ class YapAdmin
     }
 
     /**
-     * Log in and return the token and the user, or throw.
+     * Log in and return the token and the user, or throw. Logging in as the
+     * rehearsal admin keeps the token for the calls that follow: yap allows
+     * five logins a minute from one address, and the Playwright spec signs
+     * in after the API checks.
      *
      * @return array{token: string, user: array<string, mixed>}
      */
@@ -44,6 +47,10 @@ class YapAdmin
                 $response->status(),
                 mb_substr($response->body(), 0, 300),
             ));
+        }
+
+        if ($username === null) {
+            $this->token = $response->json('token');
         }
 
         return ['token' => $response->json('token'), 'user' => (array) $response->json('user')];

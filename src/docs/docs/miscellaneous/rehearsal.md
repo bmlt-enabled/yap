@@ -16,6 +16,7 @@ It is opt-in, and a development tool. Nothing about it ships enabled on a live h
 1. **Fetches the release zip.** Pass a tag (`5.0.0-beta7`, downloaded from the GitHub release), a URL, or a local zip.
 2. **Starts staging** (`docker/rehearsal/docker-compose.yml`):
    - yap unpacked from the zip on PHP 8.3 + Apache with yap's `.htaccess` (`TRUSTED_PROXIES=*`, because it sits behind ngrok)
+   - `E2E_TESTING=1`, as in yap's own e2e suite, which raises the login and API rate limits: the harness and the Playwright spec sign in and call the admin API more often than the production limits of 5 logins and 60 API calls a minute allow
    - MariaDB 10.6
    - [Mailpit](https://mailpit.axllent.org/), to catch the voicemail email
    - ngrok, for the public https URL Twilio calls
@@ -165,7 +166,7 @@ A full run places roughly 25–30 calls. Most legs last under two minutes. Each 
 - with transcription minutes on the robot legs
 - with about a dozen texts
 
-At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
+At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default; the two readings calls get at least 420 s, so a long reading reaches its copyright line), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
 
 ## Upgrade mode (section 3), local only
 

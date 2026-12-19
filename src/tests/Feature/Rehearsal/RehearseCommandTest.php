@@ -380,6 +380,50 @@ test('admin-logins: the service-body admin is restricted, and deleted afterwards
     Http::assertSent(fn ($request) => $request->method() === 'POST' && $request->url() === R_ADMIN_URL . '/api/v1/users'
         && $request['service_bodies'] === ['1006']);
     Http::assertSent(fn ($request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/api/v1/users/yap-rehearsal-sb-admin'));
+
+    // yap allows 5 logins a minute: the admin's token from the start of the
+    // run is reused, so this row logs in only as the admin and the
+    // service-body admin, and leaves room for the browser spec after it.
+    $logins = collect(Http::recorded())->filter(fn ($pair) => str_ends_with($pair[0]->url(), '/api/v1/login'))->count();
+    expect($logins)->toBe(3);
+});
+
+/** A blocklist run whose allowed call reaches the menu, for admin-reports to look for. */
+function blocklistThenReports(FakeRehearsalWorld $world): int
+{
+    $world->onPlace(function (string $sid) use ($world) {
+        if (str_contains(urldecode(helplineVoiceUrl($world)), 'override_blocklist=' . R_CALLER)) {
+            $world->setStatus($sid, 'busy');
+        } else {
+            $world->heard($sid, 'Press one to find someone to talk to. Press two to search for meetings.');
+        }
+    });
+
+    return runRehearsal(['scenarios' => ['blocklist', 'admin-reports'], '--no-retry' => true]);
+}
+
+test('admin-reports waits its full 90 s within yap\'s API limit, then names the missing call', function () {
+    fakeStaging([R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
+
+    expect(blocklistThenReports($this->world))->toBe(1);
+
+    // Two report reads per look, every 5 s for 90 s, and two more to name
+    // what is missing: about 26 a minute, inside yap's 60 API calls a minute.
+    $reads = collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), '/api/v1/reports/cdr'))->count();
+    expect($reads)->toBeLessThanOrEqual(2 * (90 / 5 + 1) + 2)
+        ->and(rehearsalReport())->toContain('Timed out after 90s waiting for every rehearsal call in the reports')
+        ->toContain('Missing from the reports:');
+});
+
+test('admin-reports leaves a call unchecked when Twilio\'s log never showed its helpline leg', function () {
+    fakeStaging([R_ADMIN_URL . '/api/v1/reports/cdr*' => Http::response(['data' => []])]);
+    $this->world->logsInboundLegs = false;
+
+    expect(blocklistThenReports($this->world))->toBe(1);
+
+    expect(rehearsalReport())->toContain("Twilio's call log did not show the helpline leg of call")
+        ->toContain("- ⚠️ not checked: in the call detail records: blocklist: helpline leg (")
+        ->toContain("all 0 helpline calls this run found in Twilio's log are in the call detail records");
 });
 
 test('install: a release zip that cannot boot on an empty database fails its row, and says what was worked around', function () {

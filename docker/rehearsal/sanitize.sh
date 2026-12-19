@@ -21,10 +21,16 @@ mysql_cli() {
         --user="$MYSQL_USERNAME" --password="$MYSQL_PASSWORD" "$@"
 }
 
+# A table this release doesn't have is skipped; any other error (the
+# database unreachable, a refused query) stops here, before install.json says
+# the copy was cleared.
 for table in config records records_events conference_participants cache_records_conference_participants chat_sessions alerts; do
-    if mysql_cli -N -e "select 1 from \`$table\` limit 0" "$MYSQL_DATABASE" >/dev/null 2>&1; then
+    exists=$(mysql_cli -N -e "select count(*) from information_schema.tables where table_schema = database() and table_name = '$table'" "$MYSQL_DATABASE")
+    if [ "$exists" = "1" ]; then
         mysql_cli "$MYSQL_DATABASE" -e "DELETE FROM \`$table\`"
         echo "rehearsal: cleared $table"
+    else
+        echo "rehearsal: no $table table"
     fi
 done
 

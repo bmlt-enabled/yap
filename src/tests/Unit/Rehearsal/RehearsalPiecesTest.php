@@ -138,6 +138,13 @@ describe('Redactor', function () {
             ->toBe('CA1234567890abcdef1234567890abcd 1006_1234567_1797634000 at 1797634471.40 PIN: 1234567');
     });
 
+    test('masks a URL-encoded number, as yap writes a caller into callback URLs that Apache logs', function () {
+        $redactor = new Redactor(rehearsalConfig());
+
+        expect($redactor->redact('GET /voicemail-complete.php?caller_number=%2B19195550123&Caller=%2b447700900123 HTTP/1.1'))
+            ->toBe('GET /voicemail-complete.php?caller_number=[other number]&Caller=[other number] HTTP/1.1');
+    });
+
     test('replaces the numbers with their role and masks secrets', function () {
         $redactor = new Redactor(rehearsalConfig());
         $text = 'Calling +15550000003 from 15550000001 (555) 5550000002 sid AC11111111111111111111111111111111 token auth-token-abcdef url %2B15550000004';

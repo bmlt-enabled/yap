@@ -37,6 +37,14 @@ class Rehearsal
      */
     public array $helplineCalls = [];
 
+    /**
+     * Calls whose helpline leg Twilio's log did not show, so admin-reports
+     * cannot look for them.
+     *
+     * @var list<string> "<scenario>: <label> (<caller-side sid>)"
+     */
+    public array $untrackedCalls = [];
+
     /** The helpline-side CallSid of the voicemail voicemail-notifications left. */
     public ?string $voicemailCallSid = null;
 
@@ -90,7 +98,11 @@ class Rehearsal
      * @param ?callable(): string $explain detail for the timeout message
      * @return T
      */
-    public function waitFor(string $what, int $timeout, callable $probe, ?callable $explain = null): mixed
+    /**
+     * Probe every $every seconds until it returns something other than null
+     * or false, or fail after $timeout seconds.
+     */
+    public function waitFor(string $what, int $timeout, callable $probe, ?callable $explain = null, int $every = 1): mixed
     {
         $deadline = Carbon::now()->addSeconds($timeout);
         while (true) {
@@ -101,7 +113,7 @@ class Rehearsal
             if (Carbon::now()->greaterThanOrEqualTo($deadline)) {
                 throw new RehearsalFailed("Timed out after {$timeout}s waiting for {$what}." . ($explain !== null ? "\n" . $explain() : ''));
             }
-            Sleep::for(1)->second();
+            Sleep::for($every)->seconds();
         }
     }
 
@@ -225,8 +237,11 @@ class Rehearsal
 
     // --- calls ---------------------------------------------------------------
 
-    /** Call $to from $from with a leg that transcribes what it hears. */
-    public function placeCall(string $party, string $from, string $to, string $language = 'en-US'): LiveCall
+    /**
+     * Call $to from $from with a leg that transcribes what it hears. Twilio
+     * ends it after $timeLimit seconds (REHEARSAL_CALL_TIME_LIMIT by default).
+     */
+    public function placeCall(string $party, string $from, string $to, string $language = 'en-US', ?int $timeLimit = null): LiveCall
     {
         $after = $this->mark();
         $name = "{$party}-" . strtolower($language);
@@ -234,7 +249,7 @@ class Rehearsal
             $from,
             $to,
             LegTwiml::start($this->robot->transcriptUrl($party), $name, $language),
-            $this->config->callTimeLimit,
+            $timeLimit ?? $this->config->callTimeLimit,
         );
         $this->placed[$sid] = $party;
         $this->log("  ☎ {$party} {$from} → {$to} ({$sid})");
@@ -243,9 +258,9 @@ class Rehearsal
     }
 
     /** The caller calls the helpline. */
-    public function callHelpline(string $language = 'en-US', ?string $from = null): LiveCall
+    public function callHelpline(string $language = 'en-US', ?string $from = null, ?int $timeLimit = null): LiveCall
     {
-        return $this->placeCall('caller', $from ?? $this->config->caller, $this->config->helpline, $language);
+        return $this->placeCall('caller', $from ?? $this->config->caller, $this->config->helpline, $language, $timeLimit);
     }
 
     /**

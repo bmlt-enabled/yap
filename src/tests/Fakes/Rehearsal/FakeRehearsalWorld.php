@@ -51,6 +51,9 @@ class FakeRehearsalWorld implements Telephony, Robot
     /** Look numbers up the way Twilio's PhoneNumber filter does, partial matches included. */
     public bool $partialNumberLookup = false;
 
+    /** Whether Twilio's call log shows the helpline's inbound leg of each call. */
+    public bool $logsInboundLegs = true;
+
     public bool $resetCalled = false;
 
     /** @var array<string, mixed> what the staging install says about its first request */
@@ -179,8 +182,10 @@ class FakeRehearsalWorld implements Telephony, Robot
         $sid = $this->sid();
         $this->calls[$sid] = new CallInfo($sid, $from, $to, 'in-progress', 'outbound-api', $this->now());
         // Twilio delivers the call to the helpline as a second, inbound leg.
-        $inbound = $this->sid();
-        $this->calls[$inbound] = new CallInfo($inbound, $from, $to, 'in-progress', 'inbound', $this->now());
+        if ($this->logsInboundLegs) {
+            $inbound = $this->sid();
+            $this->calls[$inbound] = new CallInfo($inbound, $from, $to, 'in-progress', 'inbound', $this->now());
+        }
         $this->run('place', $sid, $from, $to);
 
         return $sid;

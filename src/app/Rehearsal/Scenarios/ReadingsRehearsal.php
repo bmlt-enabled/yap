@@ -14,6 +14,9 @@ use App\Rehearsal\Rehearsal;
  */
 class ReadingsRehearsal extends BaseRehearsalScenario
 {
+    /** Seconds a readings call may last: the menu plus the longest reading, with room. */
+    public const CALL_TIME_LIMIT = 420;
+
     private const READINGS = [
         '3' => ['Just for Today', 'just for today'],
         '4' => ['Spiritual Principle a Day', 'spiritual principle a day'],
@@ -31,11 +34,14 @@ class ReadingsRehearsal extends BaseRehearsalScenario
 
     public function run(Rehearsal $rehearsal, Outcome $outcome): void
     {
+        // A whole reading can outlast REHEARSAL_CALL_TIME_LIMIT (240 s by
+        // default), which would cut it off before the copyright line.
+        $timeLimit = max($rehearsal->config->callTimeLimit, self::CALL_TIME_LIMIT);
         foreach (self::READINGS as $digit => [$reading, $cue]) {
-            $caller = $this->callMenu($rehearsal, $outcome, ['override_jft_option' => 'true', 'override_spad_option' => 'true']);
+            $caller = $this->callMenu($rehearsal, $outcome, ['override_jft_option' => 'true', 'override_spad_option' => 'true'], timeLimit: $timeLimit);
             $caller->waitHeard("listen to the {$cue}");
             $after = $caller->mark();
-            $caller->press((string) $digit)->waitHeard('all rights reserved', 300);
+            $caller->press((string) $digit)->waitHeard('all rights reserved', $timeLimit);
             $ended = $caller->waitOver(60, "yap to end the call after the {$reading}");
             $words = str_word_count($caller->heard($after));
             $outcome->check("main menu {$digit} → {$reading} read through to \"All Rights Reserved\" ({$words} words), then the call ended ({$ended->status})");
