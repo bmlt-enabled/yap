@@ -134,10 +134,15 @@ class TestEnvironmentSeeder extends Seeder
     /**
      * Call records two days back, so the Reports page's default "last 30
      * days" range includes them in any browser timezone.
+     *
+     * The hours are fixed for the timezone specs in e2e/reports.spec.js: in
+     * New York, with or without daylight saving, Brooklyn's calls are late in
+     * the evening of the day before their UTC date, and Manhattan's is after
+     * the local midnight that follows.
      */
     private function seedCallRecords(): void
     {
-        $start = Carbon::now('UTC')->subDays(2)->startOfHour();
+        $start = Carbon::now('UTC')->subDays(2)->setTime(3, 30);
 
         // Brooklyn: a volunteer lookup by voice, with a geocoded location for the map.
         $this->record('CAe2e00000000000000000000000brk01', $start, '+15005550101', '+15005550199', 95, RecordType::PHONE);
@@ -148,14 +153,15 @@ class TestEnvironmentSeeder extends Seeder
         $this->event('CAe2e00000000000000000000000brk01', $start->copy()->addSeconds(20), EventId::VOLUNTEER_DIALED, self::BROOKLYN, null);
 
         // Brooklyn: a meeting search by SMS.
-        $this->record('CAe2e00000000000000000000000brk02', $start->copy()->addMinutes(30), '+15005550102', '+15005550199', 0, RecordType::SMS);
-        $this->event('CAe2e00000000000000000000000brk02', $start->copy()->addMinutes(30), EventId::MEETING_SEARCH_SMS, self::BROOKLYN, null);
+        $this->record('CAe2e00000000000000000000000brk02', $start->copy()->addMinutes(15), '+15005550102', '+15005550199', 0, RecordType::SMS);
+        $this->event('CAe2e00000000000000000000000brk02', $start->copy()->addMinutes(15), EventId::MEETING_SEARCH_SMS, self::BROOKLYN, null);
 
         // Manhattan: a meeting search by voice. Must not show up when the
         // Reports filter is set to Brooklyn.
-        $this->record('CAe2e00000000000000000000000man01', $start->copy()->addHour(), '+15005550201', '+15005550299', 60, RecordType::PHONE);
-        $this->event('CAe2e00000000000000000000000man01', $start->copy()->addHour()->addSeconds(10), EventId::MEETING_SEARCH, self::MANHATTAN, null);
-        $this->event('CAe2e00000000000000000000000man01', $start->copy()->addHour()->addSeconds(15), EventId::MEETING_SEARCH_LOCATION_GATHERED, self::MANHATTAN, [
+        $manhattan = $start->copy()->addHours(2);
+        $this->record('CAe2e00000000000000000000000man01', $manhattan, '+15005550201', '+15005550299', 60, RecordType::PHONE);
+        $this->event('CAe2e00000000000000000000000man01', $manhattan->copy()->addSeconds(10), EventId::MEETING_SEARCH, self::MANHATTAN, null);
+        $this->event('CAe2e00000000000000000000000man01', $manhattan->copy()->addSeconds(15), EventId::MEETING_SEARCH_LOCATION_GATHERED, self::MANHATTAN, [
             'gather' => 'Manhattan',
             'coordinates' => ['location' => 'Manhattan, NY, USA', 'latitude' => 40.7831, 'longitude' => -73.9712],
         ]);

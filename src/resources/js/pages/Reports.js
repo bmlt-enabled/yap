@@ -25,6 +25,7 @@ import AssessmentIcon from '@mui/icons-material/Assessment';
 import apiClient from '../services/api';
 import moment from 'moment';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
 import Plotly from 'plotly.js-dist';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -34,6 +35,8 @@ import 'react-tabulator/lib/styles.css';
 import 'react-tabulator/lib/css/tabulator.min.css';
 import * as XLSX from 'xlsx';
 import '../../css/app.css';
+
+dayjs.extend(utc);
 
 // Make XLSX available globally for Tabulator
 window.XLSX = XLSX;
@@ -112,13 +115,12 @@ function Reports() {
         return moment(value).format('YYYY-MM-DD HH:mm:ss');
     };
 
-    const getDateRanges = (encode = false) => {
+    // The range is whole days in the browser's timezone, but the API compares it
+    // against stored call times, which are UTC (#1733).
+    const getDateRanges = () => {
         const [start, end] = dateRange;
-        const startDate = start ? start.format("YYYY-MM-DD 00:00:00") : dayjs().subtract(29, 'days').format("YYYY-MM-DD 00:00:00");
-        const endDate = end ? end.format("YYYY-MM-DD 23:59:59") : dayjs().format("YYYY-MM-DD 23:59:59");
-        if (encode) {
-            return `&date_range_start=${encodeURIComponent(startDate)}&date_range_end=${encodeURIComponent(endDate)}`;
-        }
+        const startDate = (start ?? dayjs().subtract(29, 'days')).startOf('day').utc().format("YYYY-MM-DD HH:mm:ss");
+        const endDate = (end ?? dayjs()).endOf('day').utc().format("YYYY-MM-DD HH:mm:ss");
         return `&date_range_start=${startDate}&date_range_end=${endDate}`;
     };
 
