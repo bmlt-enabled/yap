@@ -15,6 +15,8 @@ It has two halves:
   - The Just for Today and Spiritual Principle a Day come from the pages recorded in `tests/Fixtures/http/readings/`, not na.org. A build without that directory, such as the release zip, fetches them live.
 - **`php artisan yap:simulate`** plays Twilio's side. It sends Twilio-shaped webhooks signed with `X-Twilio-Signature`, executes the TwiML that comes back (following `<Redirect>`, answering `<Gather>` with scripted digits, joining `<Conference>`s, answering or ignoring volunteer calls), and asserts on what callers hear and on the captured outbound Twilio requests.
 
+Status callbacks are sent without cookies, so the `ysk` parameter in the callback URL is all yap has to find the call's session (#1728). The simulator sends one webhook at a time. Overlapping webhooks are covered by `tests/Feature/CallSessionTest.php`.
+
 Because it goes through the web server, it covers what the in-process Pest tests can't: routing and rewrites, the absolute callback URLs yap puts in TwiML, session cookies carried across the webhooks that make up one call, signature validation, and real BMLT root server lookups.
 
 What it can't cover is real Twilio itself: carriers, A2P, media authentication, or what a caller actually hears. For that, the [release rehearsal](rehearsal.md) (`php artisan yap:rehearse`) runs the same scenarios against a release zip with real numbers and robot phones.
