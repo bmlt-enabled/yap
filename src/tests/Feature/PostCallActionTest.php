@@ -27,7 +27,7 @@ test('standard call ending', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'thank you for calling, goodbye</Say></Response>'], false);
 })->with(['GET', 'POST']);
 
@@ -66,7 +66,7 @@ test('send meeting results SMS', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'thank you for calling, goodbye</Say></Response>'], false);
 })->with(['GET', 'POST']);
 
@@ -97,7 +97,7 @@ test('send meeting results SMS with combine', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'thank you for calling, goodbye</Say></Response>'], false);
 })->with(['GET', 'POST']);
 

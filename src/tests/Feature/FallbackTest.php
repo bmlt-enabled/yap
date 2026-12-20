@@ -13,7 +13,7 @@ test('get fallback', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'there seems to be a problem... please wait while we connect your call... please stand by.',
             '</Say>',
             '<Dial>',

@@ -9,7 +9,7 @@ test('invalid entry with province input response', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">you might have an invalid entry</Say>',
+            '<Say voice="woman" language="en-US">you might have an invalid entry</Say>',
             '<Redirect method="GET">province-voice-input.php?SearchType=2</Redirect>',
             '</Response>'
         ], false);

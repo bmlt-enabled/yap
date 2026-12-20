@@ -75,7 +75,7 @@ test('enough volunteers in conference, someone is talking to the caller already'
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'A volunteer has already joined the call... goodbye</Say>',
             '<Hangup/>',
             '</Response>'
@@ -193,7 +193,7 @@ test('caller hung up before the volunteer pressed 1, no in-progress conference',
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'unfortunately the caller hung up before we could connect you.  Good bye.',
             '</Say>',
             '<Hangup/>',
@@ -223,7 +223,7 @@ test('conference lookup fails with a Twilio error when the volunteer presses 1',
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'unfortunately the caller hung up before we could connect you.  Good bye.',
             '</Say>',
             '<Hangup/>',

@@ -10,8 +10,8 @@ use App\Http\Middleware\DatabaseMigrations;
 use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\JsonpMiddleware;
 use App\Http\Middleware\PreventRequestsDuringMaintenance;
-use App\Http\Middleware\SessionKey;
 use App\Http\Middleware\SmsBlackhole;
+use App\Http\Middleware\StartSession;
 use App\Http\Middleware\TrimStrings;
 use App\Http\Middleware\TrustProxies;
 use App\Http\Middleware\ValidateTwilioSignature;
@@ -28,7 +28,6 @@ use Illuminate\Http\Middleware\SetCacheHeaders;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ValidateSignature;
-use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 class Kernel extends HttpKernel
@@ -68,7 +67,6 @@ class Kernel extends HttpKernel
         ValidatePostSize::class,
         TrimStrings::class,
         ConvertEmptyStringsToNull::class,
-        SessionKey::class,
         StartSession::class,
         ShareErrorsFromSession::class,
         ConfigCheck::class,
@@ -86,9 +84,10 @@ class Kernel extends HttpKernel
         'web' => [
             EncryptCookies::class,
             AddQueuedCookiesToResponse::class,
-            // StartSession also runs in the global stack; the middleware is
-            // idempotent and does not double-start or reset the session.
-            StartSession::class,
+            // StartSession runs in the global stack only. A second run here
+            // would move the session to a new id on every request (EncryptCookies
+            // has just dropped the unencrypted session cookie) and save it
+            // outside the call session's lock (#1728).
             // Off in 4.5.x; Sanctum bearer tokens are the primary API auth path.
             // \Illuminate\Session\Middleware\AuthenticateSession::class,
             // ShareErrorsFromSession runs in the global stack instead.

@@ -31,7 +31,7 @@ test('search by address for meeting information with speech text result with goo
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">searching meeting information for Raleigh, NC, USA</Say>',
+            '<Say voice="woman" language="en-US">searching meeting information for Raleigh, NC, USA</Say>',
             '<Redirect method="GET">meeting-search.php?Latitude=35.7795897&amp;Longitude=-78.6381787</Redirect>',
             '</Response>'
         ], false);
@@ -52,7 +52,7 @@ test('search by zip code for meeting information with speech text result with go
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">searching meeting information for Willow Spring, NC 27592, USA</Say>',
+            '<Say voice="woman" language="en-US">searching meeting information for Willow Spring, NC 27592, USA</Say>',
             '<Redirect method="GET">meeting-search.php?Latitude=35.5648713&amp;Longitude=-78.6682395</Redirect>',
             '</Response>'
         ], false);
@@ -79,7 +79,7 @@ test('search by zip code for meeting information with speech text result and pro
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">searching meeting information for Skwim, WA 98382, USA</Say>',
+            '<Say voice="woman" language="en-US">searching meeting information for Skwim, WA 98382, USA</Say>',
             '<Redirect method="GET">meeting-search.php?Latitude=48.0217704&amp;Longitude=-123.1273844</Redirect>',
             '</Response>'
         ], false);

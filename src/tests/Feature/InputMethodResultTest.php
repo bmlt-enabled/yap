@@ -118,7 +118,7 @@ test('invalid entry', function () {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">you might have an invalid entry</Say>',
+            '<Say voice="woman" language="en-US">you might have an invalid entry</Say>',
             "<Redirect>index.php</Redirect>",
             '</Response>'
         ], false);

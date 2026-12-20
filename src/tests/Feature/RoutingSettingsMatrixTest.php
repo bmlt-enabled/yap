@@ -199,7 +199,7 @@ test('baseline: meeting search by phone reads out the five nearest Monday meetin
     $scenario = rsmMeetingSearchByPhone();
 
     expect($scenario->lastTwiml())
-        ->toContain('<Say voice="alice" language="en-US">Step up and Be Free</Say>')
+        ->toContain('<Say voice="woman" language="en-US">Step up and Be Free</Say>')
         ->toContain('starts at Monday 7:00 PM')
         ->not->toContain('post-call-action.php');
     expect(rsmTexts($scenario))->toHaveCount(5);
@@ -388,7 +388,7 @@ test('meeting_result_sort picks which day is read out first', function (array $s
         expect(rsmTexts($scenario)[0])->toStartWith($first);
     } else {
         expect($scenario->lastTwiml())
-            ->toContain("<Say voice=\"alice\" language=\"en-US\">number 1</Say><Say voice=\"alice\" language=\"en-US\">{$first}</Say>");
+            ->toContain("<Say voice=\"woman\" language=\"en-US\">number 1</Say><Say voice=\"woman\" language=\"en-US\">{$first}</Say>");
     }
 })->with([
     'today first (the default)' => [[], 'Step up and Be Free'],
