@@ -285,6 +285,57 @@ describe('the rehearsal robot', function () {
         YapRehearsalRobot\voiceTwiml('dance', 'x', '');
     })->throws(InvalidArgumentException::class);
 
+    test('a one-line number answers when free and is busy while it is on a call', function () {
+        $dir = sys_get_temp_dir() . '/robot-lines-' . uniqid();
+        mkdir($dir);
+        try {
+            expect(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA1', 100.0))->toBeTrue()
+                // The same call again (Twilio retrying the webhook) keeps its line.
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA1', 101.0))->toBeTrue()
+                // A second call while the first is up: busy.
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA2', 102.0))->toBeFalse()
+                // Another number's line is its own.
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerFemale', 'L1', 'CA2', 102.0))->toBeTrue()
+                // Status callbacks that don't end the holding call free nothing.
+                ->and(YapRehearsalRobot\releaseLine($dir, 'volunteerMale', 'CA1', 'in-progress'))->toBeFalse()
+                ->and(YapRehearsalRobot\releaseLine($dir, 'volunteerMale', 'CA2', 'busy'))->toBeFalse()
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA3', 103.0))->toBeFalse()
+                // The holding call ends: the line is free for the next one.
+                ->and(YapRehearsalRobot\releaseLine($dir, 'volunteerMale', 'CA1', 'completed'))->toBeTrue()
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA3', 104.0))->toBeTrue();
+        } finally {
+            array_map('unlink', glob($dir . '/*') ?: []);
+            rmdir($dir);
+        }
+    });
+
+    test('a one-line number pointed anew, or held past a lost status callback, is free again', function () {
+        $dir = sys_get_temp_dir() . '/robot-lines-' . uniqid();
+        mkdir($dir);
+        try {
+            YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L1', 'CA1', 100.0);
+
+            expect(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L2', 'CA2', 101.0))->toBeTrue()
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L2', 'CA3', 102.0))->toBeFalse()
+                ->and(YapRehearsalRobot\claimLine($dir, 'volunteerMale', 'L2', 'CA3', 101.0 + YapRehearsalRobot\LINE_STALE_SECONDS))->toBeTrue();
+        } finally {
+            array_map('unlink', glob($dir . '/*') ?: []);
+            rmdir($dir);
+        }
+    });
+
+    test('a one-line pointing names its line and has the robot told when its calls end', function () {
+        $robot = new \App\Rehearsal\Robot\HttpRobot('https://staging.test/__rehearsal/index.php', 'token');
+        parse_str((string) parse_url($robot->voiceUrl('volunteerMale', 'one-line'), PHP_URL_QUERY), $oneLine);
+        parse_str((string) parse_url($robot->voiceUrl('volunteerMale', 'listen'), PHP_URL_QUERY), $listen);
+        parse_str((string) parse_url($robot->statusUrl('volunteerMale'), PHP_URL_QUERY), $status);
+
+        expect($oneLine)->toMatchArray(['action' => 'voice', 'party' => 'volunteerMale', 'behaviour' => 'one-line'])
+            ->and($oneLine['line'] ?? '')->toMatch('/^[0-9a-f]{8}$/')
+            ->and($listen)->not->toHaveKey('line')
+            ->and($status)->toMatchArray(['action' => 'status', 'party' => 'volunteerMale', 'token' => 'token']);
+    });
+
     test('logs transcripts from Twilio\'s real-time transcription callback', function () {
         $event = YapRehearsalRobot\eventFor('transcript', ['party' => 'caller'], [
             'CallSid' => 'CA1',

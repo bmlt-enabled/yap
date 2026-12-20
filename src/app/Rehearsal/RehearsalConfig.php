@@ -9,7 +9,8 @@ use App\Constants\GeocodingProvider;
  * no number, SID or token ever has to be written down in the repository.
  *
  * The four phone numbers must each be set explicitly and be different. They
- * are the only Twilio numbers the harness reconfigures; anything listed in
+ * are the only Twilio numbers the harness reconfigures, with the optional
+ * fifth (OPTIONAL_NUMBER_ROLES) when it is set; anything listed in
  * REHEARSAL_PROTECTED_NUMBERS (a live helpline on the same account) is refused
  * outright.
  */
@@ -20,6 +21,16 @@ class RehearsalConfig
         'caller' => 'REHEARSAL_CALLER_NUMBER',
         'volunteerMale' => 'REHEARSAL_VOLUNTEER_MALE_NUMBER',
         'volunteerFemale' => 'REHEARSAL_VOLUNTEER_FEMALE_NUMBER',
+    ];
+
+    /**
+     * Numbers only some rows need. Unset, those rows are skipped (and the run
+     * is not a pass); set, the number is checked, snapshotted, repointed and
+     * restored like the four above.
+     */
+    public const OPTIONAL_NUMBER_ROLES = [
+        // concurrent-callers: a second caller, ringing the helpline at the same time as the first.
+        'secondCaller' => 'REHEARSAL_SECOND_CALLER_NUMBER',
     ];
 
     /**
@@ -38,6 +49,7 @@ class RehearsalConfig
         public string $volunteerMale = '',
         public string $volunteerFemale = '',
         public array $protectedNumbers = [],
+        public string $secondCaller = '',
         public int $serviceBodyId = 1006,
         public string $zip = '14456',
         public string $city = 'Geneva',
@@ -107,6 +119,7 @@ class RehearsalConfig
             caller: self::normalize($env('REHEARSAL_CALLER_NUMBER')),
             volunteerMale: self::normalize($env('REHEARSAL_VOLUNTEER_MALE_NUMBER')),
             volunteerFemale: self::normalize($env('REHEARSAL_VOLUNTEER_FEMALE_NUMBER')),
+            secondCaller: self::normalize($env('REHEARSAL_SECOND_CALLER_NUMBER')),
             // An entry with no digits stays as written, so problems() refuses
             // it instead of it silently protecting nothing.
             protectedNumbers: array_values(array_filter(array_map(
@@ -160,12 +173,22 @@ class RehearsalConfig
         return $a !== null && $b !== null && self::normalize($a) !== '' && self::normalize($a) === self::normalize($b);
     }
 
-    /** @return array<string, string> role => number */
+    /**
+     * Every number the rehearsal may change: the four, and each optional one
+     * that is set.
+     *
+     * @return array<string, string> role => number
+     */
     public function numbers(): array
     {
         $numbers = [];
         foreach (array_keys(self::NUMBER_ROLES) as $role) {
             $numbers[$role] = $this->$role;
+        }
+        foreach (array_keys(self::OPTIONAL_NUMBER_ROLES) as $role) {
+            if ($this->$role !== '') {
+                $numbers[$role] = $this->$role;
+            }
         }
 
         return $numbers;
@@ -191,8 +214,11 @@ class RehearsalConfig
     public function problems(): array
     {
         $problems = [];
-        foreach (self::NUMBER_ROLES as $role => $env) {
+        foreach (self::NUMBER_ROLES + self::OPTIONAL_NUMBER_ROLES as $role => $env) {
             $number = $this->$role;
+            if ($number === '' && isset(self::OPTIONAL_NUMBER_ROLES[$role])) {
+                continue;
+            }
             if ($number === '') {
                 $problems[] = "{$env} is not set. Every number the rehearsal uses must be configured explicitly.";
             } elseif (!preg_match('/^\+[1-9]\d{6,14}$/', $number)) {
@@ -216,7 +242,7 @@ class RehearsalConfig
         }
         $set = array_filter($this->numbers());
         if (count($set) !== count(array_unique($set))) {
-            $problems[] = 'The helpline, caller and two volunteer numbers must all be different.';
+            $problems[] = 'The helpline, caller and two volunteer numbers (and the second caller, when set) must all be different.';
         }
 
         foreach ([

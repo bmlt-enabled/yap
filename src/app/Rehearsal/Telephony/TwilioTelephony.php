@@ -222,6 +222,16 @@ class TwilioTelephony implements Telephony
         return $conferences;
     }
 
+    public function conferenceCalls(string $sid): array
+    {
+        $calls = [];
+        foreach ($this->client->conferences($sid)->participants->read([], 50) as $participant) {
+            $calls[] = $this->callInfo($this->client->calls((string) $participant->callSid)->fetch());
+        }
+
+        return $calls;
+    }
+
     public function endConference(string $sid): void
     {
         $this->client->conferences($sid)->update(['status' => 'completed']);

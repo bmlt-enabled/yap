@@ -39,6 +39,30 @@ describe('RehearsalConfig', function () {
         expect(implode("\n", $problems))->toContain('REHEARSAL_VOLUNTEER_FEMALE_NUMBER is not set');
     });
 
+    test('the second caller is optional, and checked like the others once it is set', function () {
+        $without = rehearsalConfig();
+        $with = rehearsalConfig(['secondCaller' => '+15550000005']);
+
+        expect($without->problems())->toBe([])
+            ->and($without->numbers())->not->toHaveKey('secondCaller')
+            ->and($with->problems())->toBe([])
+            ->and($with->numbers())->toMatchArray(['secondCaller' => '+15550000005'])
+            ->and($with->roleOf('+15550000005'))->toBe('secondCaller')
+            ->and(implode("\n", rehearsalConfig(['secondCaller' => '5550000005'])->problems()))->toContain('REHEARSAL_SECOND_CALLER_NUMBER must be an E.164 number')
+            ->and(implode("\n", rehearsalConfig(['secondCaller' => '+15550000002'])->problems()))->toContain('must all be different')
+            ->and(implode("\n", rehearsalConfig(['secondCaller' => '+15550000005', 'protectedNumbers' => ['+15550000005']])->problems()))
+            ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is listed in REHEARSAL_PROTECTED_NUMBERS');
+    });
+
+    test('reads the second caller from the environment', function () {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER=+1 (555) 000-0005');
+        try {
+            expect(RehearsalConfig::fromEnvironment()->secondCaller)->toBe('+15550000005');
+        } finally {
+            putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+        }
+    });
+
     test('refuses duplicate numbers, malformed numbers and protected numbers', function () {
         expect(implode("\n", rehearsalConfig(['caller' => '+15550000001'])->problems()))->toContain('must all be different')
             ->and(implode("\n", rehearsalConfig(['caller' => '5550000002'])->problems()))->toContain('E.164')
@@ -355,7 +379,7 @@ describe('RehearsalRegistry', function () {
                 expect($all)->toHaveKey($scenario);
             }
         }
-        expect(RehearsalRegistry::ROWS)->toHaveCount(16) // section 2's fourteen, after the install and before the admin UI
+        expect(RehearsalRegistry::ROWS)->toHaveCount(17) // the install, section 2's fourteen, the admin UI, and concurrent callers last
             ->and(array_key_first(RehearsalRegistry::ROWS))->toBe('install');
     });
 
