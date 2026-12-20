@@ -35,15 +35,15 @@ class CdrController extends Controller
      *         name="date_range_start",
      *         in="query",
      *         required=true,
-     *         description="Start date for the report range",
-     *         @OA\Schema(type="string", format="date")
+     *         description="Start of the report range, in UTC",
+     *         @OA\Schema(type="string", example="2026-12-19 05:00:00")
      *     ),
      *     @OA\Parameter(
      *         name="date_range_end",
      *         in="query",
      *         required=true,
-     *         description="End date for the report range",
-     *         @OA\Schema(type="string", format="date")
+     *         description="End of the report range, in UTC, inclusive",
+     *         @OA\Schema(type="string", example="2026-12-20 04:59:59")
      *     ),
      *     @OA\Parameter(
      *         name="recurse",

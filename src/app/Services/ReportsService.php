@@ -5,6 +5,8 @@ use App\Constants\EventId;
 use App\Repositories\ReportsRepository;
 use App\Structures\MetricsCollection;
 use App\Structures\RecordType;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Support\Facades\App;
 
 class ReportsService extends Service
@@ -60,15 +62,39 @@ class ReportsService extends Service
         return null;
     }
 
-    public function getMetrics($serviceBodyId, $date_range_start, $date_range_end, $recurse = false) : MetricsCollection
+    /**
+     * Adds up the repository's quarter-hour UTC counts into days in $timezone,
+     * in date order.
+     */
+    private function groupByLocalDay(array $metrics, string $timezone): array
+    {
+        $utc = new DateTimeZone('UTC');
+        $local = new DateTimeZone($timezone);
+        $days = [];
+        foreach ($metrics as $metric) {
+            $day = (new DateTimeImmutable($metric->timestamp, $utc))->setTimezone($local)->format('Y-m-d');
+            $key = implode('|', [$day, $metric->data, $metric->service_body_id]);
+            if (isset($days[$key])) {
+                $days[$key]->counts += $metric->counts;
+            } else {
+                $metric->timestamp = $day;
+                $days[$key] = $metric;
+            }
+        }
+        usort($days, fn ($a, $b) => strcmp($a->timestamp, $b->timestamp));
+
+        return $days;
+    }
+
+    /** $timezone only sets which day a metric counts towards; the range is UTC. */
+    public function getMetrics($serviceBodyId, $date_range_start, $date_range_end, $recurse = false, string $timezone = 'UTC') : MetricsCollection
     {
         $metricsCollection = new MetricsCollection();
 
         $reportsServiceBodies = $this->getServiceBodies($serviceBodyId, $recurse);
-        $metricsCollection->metrics = $this->reportsRepository->getMetric(
-            $reportsServiceBodies,
-            $date_range_start,
-            $date_range_end
+        $metricsCollection->metrics = $this->groupByLocalDay(
+            $this->reportsRepository->getMetric($reportsServiceBodies, $date_range_start, $date_range_end),
+            $timezone
         );
         $metricsCollection->summary = $this->reportsRepository->getMetricCounts(
             $reportsServiceBodies,
