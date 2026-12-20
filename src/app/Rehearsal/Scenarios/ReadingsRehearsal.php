@@ -48,7 +48,5 @@ class ReadingsRehearsal extends BaseRehearsalScenario
             $outcome->heard($reading, $caller, $after);
             $this->track($rehearsal, $outcome, $caller, "helpline leg ({$reading})");
         }
-
-        $outcome->note('By SMS: not applicable. yap has no SMS path for the JFT or SPAD; a text without the helpline keyword is a meeting search (see the simulator docs).');
     }
 }

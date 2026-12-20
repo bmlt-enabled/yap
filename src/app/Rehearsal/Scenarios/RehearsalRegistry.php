@@ -26,7 +26,7 @@ class RehearsalRegistry
         'voicemail' => ['No volunteer answers → voicemail → email (playable attachment) and SMS (link plays through /media)', ['voicemail-notifications']],
         'caller-hangup' => ['Caller hangs up while the volunteer is on "press 1": the volunteer hears the hang-up message (#1644)', ['caller-hangup-before-accept']],
         'dialback' => ['Dialback with a PIN from a previous call', ['dialback']],
-        'readings' => ['JFT and SPAD by phone and SMS', ['readings']],
+        'readings' => ['JFT and SPAD by phone', ['readings']],
         'custom-extension' => ['Custom extension', ['custom-extensions']],
         'blocklist' => ['Blocklisted number rejected', ['blocklist']],
         'admin-voicemail-reports-health' => ['Admin: Play and delete a voicemail; reports show every call above; System Health is all green', ['admin-voicemail', 'admin-reports', 'system-health']],
