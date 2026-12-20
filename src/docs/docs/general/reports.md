@@ -26,4 +26,4 @@ The map view plots call volume by area code or region, useful for spotting cover
 
 ## API access
 
-Authenticated admins can query CDR data via `GET /api/v1/reports/cdr` (see API documentation at `/api/v1/documentation`). `date_range_start` and `date_range_end` are compared against call times stored in UTC, so send them in UTC, for example `2026-12-19 05:00:00`. `GET /api/v1/reports/metrics` counts events per UTC day unless you pass a `timezone`, for example `America/New_York`.
+Authenticated admins can query CDR data via `GET /api/v1/reports/cdr` (see API documentation at `/api/v1/documentation`). `date_range_start` and `date_range_end` are compared against call times stored in UTC, so send them in UTC, for example `2026-12-19 05:00:00`. `GET /api/v1/reports/metrics` counts events per UTC day unless you pass a `timezone`, for example `America/New_York`. If the server doesn't know that name it uses `utc_offset`, for example `-05:00`, or returns HTTP 422 when there is none.

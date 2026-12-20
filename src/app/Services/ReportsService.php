@@ -66,13 +66,12 @@ class ReportsService extends Service
      * Adds up the repository's quarter-hour UTC counts into days in $timezone,
      * in date order.
      */
-    private function groupByLocalDay(array $metrics, string $timezone): array
+    private function groupByLocalDay(array $metrics, DateTimeZone $timezone): array
     {
         $utc = new DateTimeZone('UTC');
-        $local = new DateTimeZone($timezone);
         $days = [];
         foreach ($metrics as $metric) {
-            $day = (new DateTimeImmutable($metric->timestamp, $utc))->setTimezone($local)->format('Y-m-d');
+            $day = (new DateTimeImmutable($metric->timestamp, $utc))->setTimezone($timezone)->format('Y-m-d');
             $key = implode('|', [$day, $metric->data, $metric->service_body_id]);
             if (isset($days[$key])) {
                 $days[$key]->counts += $metric->counts;
@@ -87,7 +86,7 @@ class ReportsService extends Service
     }
 
     /** $timezone only sets which day a metric counts towards; the range is UTC. */
-    public function getMetrics($serviceBodyId, $date_range_start, $date_range_end, $recurse = false, string $timezone = 'UTC') : MetricsCollection
+    public function getMetrics($serviceBodyId, $date_range_start, $date_range_end, $recurse = false, DateTimeZone $timezone = new DateTimeZone('UTC')) : MetricsCollection
     {
         $metricsCollection = new MetricsCollection();
 

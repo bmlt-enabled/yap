@@ -211,4 +211,20 @@ test.describe('Reports in the evening, New York time', () => {
     await expect(cdrRows(page)).toHaveCount(0);
     await expect.poll(() => chartDays(page)).toEqual([]);
   });
+
+  test('a timezone name the server does not know still charts local days', async ({ authenticatedPage: page }) => {
+    await page.evaluate(() => {
+      const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+      Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+        return { ...resolvedOptions.call(this), timeZone: 'Etc/Unknown' };
+      };
+    });
+    await selectServiceBody(page, 'All');
+    await pickRange(page, 'Today');
+
+    const today = await page.evaluate(() => new Date().toLocaleDateString('en-CA'));
+    await expect.poll(() => chartDays(page)).toEqual([today]);
+    await expect(page.locator('#summary-volunteer-sms')).toHaveText('0');
+    await expect(page.locator('#summary-meetingsearch-sms')).toHaveText('1');
+  });
 });

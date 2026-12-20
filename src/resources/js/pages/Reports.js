@@ -124,9 +124,12 @@ function Reports() {
         return `&date_range_start=${startDate}&date_range_end=${endDate}`;
     };
 
-    // Metrics are counted per day, so the API needs to know whose days.
+    // Metrics are counted per day, so the API needs to know whose days. The
+    // offset is for servers that don't know the browser's name for its timezone.
     const getTimezone = () => {
-        return `&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const offset = (dateRange[1] ?? dayjs()).format('Z');
+        return `&timezone=${encodeURIComponent(timezone)}&utc_offset=${encodeURIComponent(offset)}`;
     };
 
     const handleDateRangeClick = (event) => {

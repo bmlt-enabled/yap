@@ -1126,6 +1126,16 @@
                             "default": "UTC",
                             "example": "America/New_York"
                         }
+                    },
+                    {
+                        "name": "utc_offset",
+                        "in": "query",
+                        "description": "UTC offset to group by when the server does not know the timezone",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "example": "-05:00"
+                        }
                     }
                 ],
                 "responses": {
@@ -1161,7 +1171,7 @@
                         }
                     },
                     "422": {
-                        "description": "Unknown timezone"
+                        "description": "Unknown timezone, and no valid utc_offset to use instead"
                     }
                 }
             }
