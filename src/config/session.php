@@ -203,4 +203,27 @@ return [
 
     'same_site' => 'lax',
 
+    /*
+    |--------------------------------------------------------------------------
+    | Session Locking
+    |--------------------------------------------------------------------------
+    |
+    | Twilio webhooks lock their call's session so that overlapping callbacks
+    | don't save over each other (see App\Http\Middleware\StartSession).
+    |
+    | block_wait_seconds is how long a webhook waits for the lock before it goes
+    | ahead without it. Twilio gives up on a webhook after 15 seconds.
+    | block_lock_seconds is when the lock of a request that died expires. It must
+    | be longer than the slowest webhook. block_store is the cache store that
+    | holds the locks (null: the default store). With more than one web server,
+    | it must be one they share, like the sessions themselves.
+    |
+    */
+
+    'block_lock_seconds' => 30,
+
+    'block_wait_seconds' => 10,
+
+    'block_store' => env('SESSION_BLOCK_STORE'),
+
 ];

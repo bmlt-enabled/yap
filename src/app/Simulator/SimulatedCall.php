@@ -253,7 +253,7 @@ class SimulatedCall
                 'RecordingChannels' => '1',
                 'RecordingSource' => 'RecordVerb',
             ],
-            $this->sid,
+            $this->callbackJar(),
         );
         $this->expectOk($response, 'recording status callback');
 
@@ -303,7 +303,7 @@ class SimulatedCall
                 'StatusCallbackEvent' => $callbackEvent,
                 'SequenceNumber' => (string) $this->simulator->nextConferenceSequence($conference->text),
             ]),
-            $this->sid,
+            $this->callbackJar(),
         );
         $this->expectOk($response, "conference {$callbackEvent} callback");
     }
@@ -318,9 +318,19 @@ class SimulatedCall
             $this->statusCallbackMethod,
             $this->statusCallback,
             $this->params(['CallDuration' => '0']),
-            $this->sid,
+            $this->callbackJar(),
         );
         $this->expectOk($response, 'status callback');
+    }
+
+    /**
+     * A new, empty cookie jar for each callback. The only link from a callback
+     * to its call's session is the `ysk` yap put in the URL, and yap must not
+     * need more than that (#1728).
+     */
+    private function callbackJar(): string
+    {
+        return $this->sid . ':callback:' . bin2hex(random_bytes(4));
     }
 
     private function expectOk(SimulatorResponse $response, string $what): void

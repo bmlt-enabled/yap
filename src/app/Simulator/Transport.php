@@ -7,7 +7,8 @@ namespace App\Simulator;
  *
  * Twilio keeps cookies per call, which is what lets yap's session survive the
  * dozen webhook requests that make up one call. A transport therefore keeps a
- * cookie jar per $jar key; the simulator uses one jar per call leg.
+ * cookie jar per $jar key; the simulator uses one jar for the TwiML requests of
+ * each call leg, and an empty one for every status callback.
  */
 interface Transport
 {
