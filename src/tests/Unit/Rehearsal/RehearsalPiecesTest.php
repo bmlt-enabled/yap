@@ -167,6 +167,7 @@ describe('Transcript', function () {
         'a compound word split, still missing a word' => ['please enter the dial back code', 'dialback pin', false],
         'two words of the phrase heard as one' => ['someone will call', 'some one call', true],
         'part of a word is not the word' => ['someone will call you', 'one', false],
+        'a misheard word in the middle' => ['Invalid. Pain entry.', 'invalid entry', true],
         'missing word' => ['press two to search', 'search for meetings', false],
         'nothing heard' => ['', 'anything', false],
     ]);
