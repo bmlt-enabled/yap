@@ -76,7 +76,9 @@ class DialbackRehearsal extends BaseRehearsalScenario
         $wrong = $rehearsal->placeCall('dialback', $config->volunteerMale, $config->helpline);
         $wrong->waitHeard(self::MENU)->press('9')->waitHeard('dialback pin');
         $wrong->press(str_pad((string) (((int) $pin + 1) % 10 ** strlen($pin)), strlen($pin), '0', STR_PAD_LEFT) . '#')
-            ->waitHeard('invalid pin');
+            // yap says "invalid pin entry"; speech recognition has heard
+            // "pin" as "pain" (the first live rehearsal of 5.0.0-beta8).
+            ->waitHeard(['invalid pin', 'invalid entry']);
         $rehearsal->linger(10);
         if ($rehearsal->robotCalls('caller', $mark) !== []) {
             throw new RehearsalFailed('A wrong dialback PIN rang the caller.');
