@@ -613,12 +613,46 @@ test('metrics split a UTC hour at a quarter-hour timezone\'s midnight', function
         ->toBe(["2023-01-03" => 1, "2023-01-04" => 1]);
 });
 
-test('metrics reject an unknown timezone', function () {
+test('metrics use the offset when the timezone name is unknown', function () {
+    Sanctum::actingAs(User::factory()->admin()->create());
+    // Midnight in India (UTC+5:30) is 18:30 UTC.
+    RecordEvent::generate("in1", EventId::VOLUNTEER_SEARCH, "2023-01-03 18:29:59", 1053, "", RecordType::PHONE);
+    RecordEvent::generate("in2", EventId::VOLUNTEER_SEARCH, "2023-01-03 18:30:00", 1053, "", RecordType::PHONE);
+
+    $response = $this->call('GET', '/api/v1/reports/metrics', [
+        "service_body_id" => 1053,
+        "date_range_start" => "2023-01-03 00:00:00",
+        "date_range_end" => "2023-01-03 23:59:59",
+        "timezone" => "Mars/Olympus_Mons",
+        "utc_offset" => "+05:30",
+    ])->assertStatus(200);
+
+    expect(collect($response->json('metrics'))->where('data', '{"searchType":"1"}')->pluck('counts', 'timestamp')->all())
+        ->toBe(["2023-01-03" => 1, "2023-01-04" => 1]);
+});
+
+test('metrics prefer a known timezone over the offset', function () {
+    Sanctum::actingAs(User::factory()->admin()->create());
+    RecordEvent::generate("ny1", EventId::VOLUNTEER_SEARCH, "2023-01-03 04:59:59", 1053, "", RecordType::PHONE);
+
+    $response = $this->call('GET', '/api/v1/reports/metrics', [
+        "service_body_id" => 1053,
+        "date_range_start" => "2023-01-03 00:00:00",
+        "date_range_end" => "2023-01-03 23:59:59",
+        "timezone" => "America/New_York",
+        "utc_offset" => "+05:30",
+    ])->assertStatus(200);
+
+    expect($response->json('metrics.0.timestamp'))->toBe("2023-01-02");
+});
+
+test('metrics reject an unknown timezone without a usable offset', function (mixed $offset) {
     Sanctum::actingAs(User::factory()->admin()->create());
     $this->call('GET', '/api/v1/reports/metrics', [
         "service_body_id" => 1053,
         "date_range_start" => "2023-01-03 00:00:00",
         "date_range_end" => "2023-01-03 23:59:59",
         "timezone" => "Mars/Olympus_Mons",
+        "utc_offset" => $offset,
     ])->assertStatus(422)->assertJson(["error" => "Unknown timezone"]);
-});
+})->with(['none' => [null], 'not an offset' => ["five"], 'out of range' => ["+25:00"], 'a list' => [["+05:30"]]]);

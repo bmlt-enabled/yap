@@ -66,6 +66,13 @@ class MetricController extends Controller
      *         description="IANA timezone whose days the metrics are grouped by",
      *         @OA\Schema(type="string", default="UTC", example="America/New_York")
      *     ),
+     *     @OA\Parameter(
+     *         name="utc_offset",
+     *         in="query",
+     *         required=false,
+     *         description="UTC offset to group by when the server does not know the timezone",
+     *         @OA\Schema(type="string", example="-05:00")
+     *     ),
      *     @OA\Response(
      *         response=200,
      *         description="Metrics report retrieved successfully",
@@ -81,7 +88,7 @@ class MetricController extends Controller
      *     ),
      *     @OA\Response(
      *         response=422,
-     *         description="Unknown timezone"
+     *         description="Unknown timezone, and no valid utc_offset to use instead"
      *     )
      * )
      */
@@ -94,9 +101,8 @@ class MetricController extends Controller
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
-        // Browsers still report some zones by their older names (Asia/Calcutta).
-        $timezone = $request->get("timezone") ?? 'UTC';
-        if (!in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+        $timezone = $this->timezone($request->get("timezone") ?? 'UTC', $request->get("utc_offset"));
+        if ($timezone === null) {
             return response()->json(['error' => 'Unknown timezone'], 422);
         }
 
@@ -110,5 +116,25 @@ class MetricController extends Controller
 
         return response()->json($data)
             ->header("Content-Type", "application/json");
+    }
+
+    /**
+     * The named timezone, or the fixed offset when this server doesn't know
+     * the name. Browsers report some zones by older names (Asia/Calcutta),
+     * which PHP may lack: Debian and Ubuntu builds read the system's tzdata,
+     * and Ubuntu 24.04 ships those names in the optional tzdata-legacy. A
+     * browser can also be newer than the server's timezone data. The offset
+     * misses clock changes within the range, the name doesn't.
+     */
+    private function timezone(mixed $name, mixed $offset): ?DateTimeZone
+    {
+        if (in_array($name, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+            return new DateTimeZone($name);
+        }
+        if (is_string($offset) && preg_match('/^[+-](0\d|1[0-4]):[0-5]\d$/D', $offset)) {
+            return new DateTimeZone($offset);
+        }
+
+        return null;
     }
 }
