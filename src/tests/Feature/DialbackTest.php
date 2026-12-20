@@ -26,7 +26,7 @@ test('dialback initial', function ($method) {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" timeout="15" finishOnKey="#" action="dialback-dialer.php" method="GET">',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'Please enter the dialback pin, followed by the pound sign.',
             '</Say>',
             '</Gather>',
@@ -59,7 +59,7 @@ test('dialback dialer valid pin entry', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'please wait while we connect your call',
             '</Say>',
             '<Dial callerId="'.$called.'">',
@@ -93,7 +93,7 @@ test('dialback dialer invalid pin entry', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'Invalid pin entry',
             '</Say>',
             '<Pause length="2"/>',
@@ -127,8 +127,8 @@ test('dialback dialer valid pin entry and language selection', function ($method
         ->expectCallRedirect('lng-selector.php')
         ->followRedirect()
         ->expectTwimlContains('Gather', ['action' => 'index.php'])
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'en-US'])
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'es-US'])
+        ->expectTwimlContains('Say', ['voice' => 'woman', 'language' => 'en-US'])
+        ->expectTwimlContains('Say', ['voice' => 'Polly.Lupe', 'language' => 'es-US'])
         ->pressDigits('1')
         ->expectTwimlContains('Gather', ['language' => 'en-US'])
         ->pressDigits('9')
@@ -136,7 +136,7 @@ test('dialback dialer valid pin entry and language selection', function ($method
         ->followRedirect()
         ->expectTwimlContains('Gather', ['action' => 'dialback-dialer.php'])
         ->pressDigits(sprintf("%s#", $fakePin))
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'en-US'], 'please wait while we connect your call')
+        ->expectTwimlContains('Say', ['voice' => 'woman', 'language' => 'en-US'], 'please wait while we connect your call')
         ->expectTwimlContains('Dial', ['callerId' => $called])
         ->expectTwimlContains('Number', [], $dialbackNumber)
         ->assertHasEvent(EventId::DIALBACK);
@@ -167,8 +167,8 @@ test('dialback dialer invalid pin entry and language selection', function ($meth
         ->expectCallRedirect('lng-selector.php')
         ->followRedirect()
         ->expectTwimlContains('Gather', ['action' => 'index.php'])
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'en-US'])
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'es-US'])
+        ->expectTwimlContains('Say', ['voice' => 'woman', 'language' => 'en-US'])
+        ->expectTwimlContains('Say', ['voice' => 'Polly.Lupe', 'language' => 'es-US'])
         ->pressDigits('1')
         ->expectTwimlContains('Gather', ['language' => 'en-US'])
         ->pressDigits('9')
@@ -176,7 +176,7 @@ test('dialback dialer invalid pin entry and language selection', function ($meth
         ->followRedirect()
         ->expectTwimlContains('Gather', ['action' => 'dialback-dialer.php'])
         ->pressDigits(sprintf("%s#", "123457"))  // invalid pin
-        ->expectTwimlContains('Say', ['voice' => 'alice', 'language' => 'en-US'], 'Invalid pin entry')
+        ->expectTwimlContains('Say', ['voice' => 'woman', 'language' => 'en-US'], 'Invalid pin entry')
         ->expectCallRedirect('index.php');
 })->with(['GET', 'POST']);
 
