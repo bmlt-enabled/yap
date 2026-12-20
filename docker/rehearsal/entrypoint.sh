@@ -15,6 +15,13 @@
 set -eu
 
 DOCROOT=/var/www/html
+# yap's own folder: the web root, or a subfolder of it (YAP_SUBFOLDER, e.g.
+# yap), the way many shared hosts install it next to an existing site.
+YAP_DIR="$DOCROOT${YAP_SUBFOLDER:+/$YAP_SUBFOLDER}"
+YAP_PATH="${YAP_SUBFOLDER:+/$YAP_SUBFOLDER}"
+# sanitize.php finds config.php here (docker-compose.yml sets the same path,
+# for rehearse.sh's own exec of it).
+export YAP_REHEARSAL_CONFIG="$YAP_DIR/config.php"
 export YAP_REHEARSAL_ROBOT_DIR="${YAP_REHEARSAL_ROBOT_DIR:-/var/tmp/yap-rehearsal-robot}"
 mkdir -p "$YAP_REHEARSAL_ROBOT_DIR" && chown www-data:www-data "$YAP_REHEARSAL_ROBOT_DIR"
 
@@ -38,14 +45,15 @@ for i in $(seq 1 60); do
     sleep 2
 done
 
-if [ ! -f "$DOCROOT/index.php" ]; then
+if [ ! -f "$YAP_DIR/index.php" ]; then
     [ -f /release/yap.zip ] || { echo "rehearsal: mount the release zip at /release/yap.zip" >&2; exit 1; }
     work=$(mktemp -d)
     unzip -q /release/yap.zip -d "$work"
     package=$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n 1)
-    cp -a "$package"/. "$DOCROOT"/
+    mkdir -p "$YAP_DIR"
+    cp -a "$package"/. "$YAP_DIR"/
     rm -rf "$work"
-    echo "rehearsal: installed $(basename "$package") from the release zip"
+    echo "rehearsal: installed $(basename "$package") from the release zip in ${YAP_PATH:-the web root}"
 
     if [ "${REHEARSAL_UPGRADE:-0}" = "1" ]; then
         old=$(mktemp -d)
@@ -66,10 +74,10 @@ if [ ! -f "$DOCROOT/index.php" ]; then
         # account can sign in. The rest is cleared once the copy is upgraded.
         yap-rehearsal-sanitize --credentials
         YAP_REHEARSAL_CONFIG_RESET_FILE="$YAP_REHEARSAL_ROBOT_DIR/config-reset.json" \
-            php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php" "$old_config"
+            php /usr/local/bin/yap-rehearsal-write-config.php "$YAP_DIR/config.php" "$old_config"
         rm -rf "$old"
     else
-        php /usr/local/bin/yap-rehearsal-write-config.php "$DOCROOT/config.php"
+        php /usr/local/bin/yap-rehearsal-write-config.php "$YAP_DIR/config.php"
     fi
     chown -R www-data:www-data "$DOCROOT"
 fi
@@ -87,18 +95,18 @@ trap 'kill -TERM "$apache" 2>/dev/null' TERM INT
 first_status=""
 last_status=""
 for i in $(seq 1 30); do
-    last_status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)
+    last_status=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1$YAP_PATH/ping" || true)
     [ -z "$first_status" ] && [ "$last_status" != "000" ] && first_status="$last_status"
     [ "$last_status" = "200" ] && break
     sleep 1
 done
 first_status="${first_status:-000}"
 install_ok=true
-detail="the first request returned HTTP ${first_status} and the schema was created"
+detail="the first request returned HTTP ${first_status} and the schema was created${YAP_PATH:+ (installed under $YAP_PATH/)}"
 workaround=""
 if [ "$first_status" != "200" ]; then
     install_ok=false
-    error=$(grep -o 'production\.[A-Z]*: [^{]*' storage/logs/laravel.log 2>/dev/null | head -n 1 || true)
+    error=$(grep -o 'production\.[A-Z]*: [^{]*' "$YAP_DIR/storage/logs/laravel.log" 2>/dev/null | head -n 1 || true)
     if [ "$last_status" = "200" ]; then
         detail="the first request returned HTTP ${first_status} (a later one returned 200): ${error:-see storage/logs/laravel.log}"
     elif [ "$first_status" = "000" ]; then
@@ -114,7 +122,7 @@ if [ "$first_status" != "200" ]; then
         mysql_cli "$MYSQL_DATABASE" -e "CREATE TABLE migrations_v2 (id int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, migration varchar(255) NOT NULL, batch int NOT NULL) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         workaround="the harness created the empty migrations_v2 table (artisan migrate:install) so the other rows could run"
         for i in $(seq 1 30); do
-            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/ping || true)" = "200" ] && break
+            [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1$YAP_PATH/ping" || true)" = "200" ] && break
             sleep 1
         done
     fi

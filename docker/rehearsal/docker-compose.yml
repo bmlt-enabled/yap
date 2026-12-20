@@ -49,6 +49,10 @@ services:
       YAP_REHEARSAL_ROBOT_TOKEN: ${REHEARSAL_ROBOT_TOKEN:?set REHEARSAL_ROBOT_TOKEN}
       YAP_REHEARSAL_ROBOT_DIR: /var/tmp/yap-rehearsal-robot
       REHEARSAL_UPGRADE: ${REHEARSAL_UPGRADE:-0}
+      # yap's folder under the web root (rehearse.sh --subfolder), or empty for the root itself.
+      YAP_SUBFOLDER: ${YAP_SUBFOLDER:-}
+      # Where sanitize.php finds config.php, also when rehearse.sh execs it.
+      YAP_REHEARSAL_CONFIG: ${YAP_REHEARSAL_CONFIG:-/var/www/html/config.php}
       REHEARSAL_ADMIN_USERNAME: ${REHEARSAL_ADMIN_USERNAME:?set REHEARSAL_ADMIN_USERNAME}
       REHEARSAL_ADMIN_PASSWORD: ${REHEARSAL_ADMIN_PASSWORD:?set REHEARSAL_ADMIN_PASSWORD}
       TITLE: yap release rehearsal

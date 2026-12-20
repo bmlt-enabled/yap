@@ -21,6 +21,11 @@ if (!process.env.BASE_URL) {
 // other name is not, so the admin UI would run in a different browser.
 const DOCKER_HOST_NAME = 'host.docker.internal';
 const base = new URL(process.env.BASE_URL);
+// A trailing slash, so the spec's relative paths (page.goto('admin/login'))
+// stay under an install in a subfolder (http://host/yap/admin/login).
+if (!base.pathname.endsWith('/')) {
+  base.pathname += '/';
+}
 const launchOptions = {};
 if (base.hostname === DOCKER_HOST_NAME) {
   base.hostname = '127.0.0.1';

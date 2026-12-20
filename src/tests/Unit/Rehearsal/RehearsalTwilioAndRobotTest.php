@@ -544,6 +544,41 @@ describe('rehearse.sh and docker-compose.yml', function () {
         'Google needs no BMLT Geo key' => ['', '', 'Set NGROK_AUTHTOKEN (see'],
     ]);
 
+    test('rehearse.sh refuses a subfolder that could leave the web root or hit the robot, before it starts anything', function (string $folder) {
+        $process = proc_open(['bash', __DIR__ . '/../../../../docker/rehearsal/rehearse.sh', '--release', 'none', '--subfolder', $folder], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, [
+            'PATH' => getenv('PATH'), 'HOME' => '/nonexistent', 'REHEARSAL_ENV_FILE' => '/dev/null',
+            'REHEARSAL_TWILIO_ACCOUNT_SID' => 'fake', 'REHEARSAL_TWILIO_AUTH_TOKEN' => 'fake', 'NGROK_AUTHTOKEN' => 'fake',
+        ]);
+        $out = stream_get_contents($pipes[1]);
+
+        expect(proc_close($process))->toBe(2)->and($out)->toContain('--subfolder takes a path like yap')->not->toContain('downloading');
+    })->with(['../etc', 'yap/../..', '__rehearsal', 'my yap', '.hidden']);
+
+    test('the staging container installs yap, writes its config and pings it in the subfolder', function () {
+        $root = __DIR__ . '/../../../../docker/rehearsal';
+        $entrypoint = file_get_contents("{$root}/entrypoint.sh");
+        $compose = file_get_contents("{$root}/docker-compose.yml");
+        $script = file_get_contents("{$root}/rehearse.sh");
+        $spec = file_get_contents(__DIR__ . '/../../../e2e/rehearsal/admin.spec.js');
+
+        expect($entrypoint)->toContain('YAP_DIR="$DOCROOT${YAP_SUBFOLDER:+/$YAP_SUBFOLDER}"')
+            ->toContain('cp -a "$package"/. "$YAP_DIR"/')
+            ->toContain('yap-rehearsal-write-config.php "$YAP_DIR/config.php"')
+            ->toContain('"http://127.0.0.1$YAP_PATH/ping"')
+            ->not->toContain('http://127.0.0.1/ping')
+            ->not->toContain('"$DOCROOT/config.php"')
+            ->and($compose)->toContain('YAP_SUBFOLDER: ${YAP_SUBFOLDER:-}')
+            ->toContain('YAP_REHEARSAL_CONFIG: ${YAP_REHEARSAL_CONFIG:-/var/www/html/config.php}')
+            // Twilio, the admin API and the browser all reach yap in the subfolder; the robot stays at the root.
+            ->and($script)->toContain('export REHEARSAL_BASE_URL="$PUBLIC_URL$SUB_PATH"')
+            ->toContain('export REHEARSAL_ADMIN_URL="$LOCAL_URL$SUB_PATH"')
+            ->toContain('export REHEARSAL_ROBOT_URL="$PUBLIC_URL/__rehearsal/index.php"')
+            ->not->toContain('include "/var/www/html/config.php"')
+            // A path from the site root would leave the subfolder.
+            ->and($spec)->not->toMatch("/goto\\('\\//")
+            ->not->toContain("fetch('/");
+    });
+
     test('the staging container keeps only the selected provider\'s key in its environment', function (string $provider, string $expected) {
         $entrypoint = file_get_contents(__DIR__ . '/../../../../docker/rehearsal/entrypoint.sh');
         expect(preg_match('/^case "\$\{YAP_SETTING_GEOCODING_PROVIDER.*?^esac\n/ms', $entrypoint, $case))->toBe(1);

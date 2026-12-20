@@ -17,7 +17,7 @@ const BMLT = {
 };
 
 async function signIn(page, { username, password }) {
-  await page.goto('/admin/login');
+  await page.goto('admin/login');
   await page.waitForLoadState('networkidle');
   const usernameField = page.getByLabel(/username/i).or(page.getByPlaceholder(/username/i)).or(page.locator('input[type="text"]').first());
   const passwordField = page.getByLabel(/password/i).or(page.locator('input[type="password"]'));
@@ -70,14 +70,15 @@ test.describe('Rehearsal: admin UI', () => {
     expect(await rows.count()).toBeGreaterThan(0);
   });
 
-  test('BMLT login sees only that account\'s service bodies', async ({ page }) => {
+  test('BMLT login sees only that account\'s service bodies', async ({ page, baseURL }) => {
     test.skip(!BMLT.username, 'set REHEARSAL_BMLT_USERNAME and REHEARSAL_BMLT_PASSWORD');
     await signIn(page, BMLT);
-    const me = await page.evaluate(async () => {
+    // From the base URL, not the site root: yap may be installed in a subfolder.
+    const me = await page.evaluate(async (url) => {
       const token = JSON.parse(localStorage.getItem('session') ?? 'null')?.token;
-      const response = await fetch('/api/v1/user', { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
       return response.json();
-    });
+    }, new URL('api/v1/user', baseURL).href);
     expect(me.auth_source).toBe('bmlt');
     expect(Boolean(me.is_admin)).toBe(false);
 

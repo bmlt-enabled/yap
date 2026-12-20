@@ -121,6 +121,8 @@ class RehearseCommand extends Command
             'Release' => $this->option('release') ?: null,
             'Geocoding' => $config->geocodingSummary(),
             'Staging' => parse_url($config->baseUrl, PHP_URL_HOST),
+            // rehearse.sh --subfolder: yap under /yap/ of the web root, not the root itself.
+            'Installed under' => ($folder = trim((string) parse_url($config->baseUrl, PHP_URL_PATH), '/')) !== '' ? "/{$folder}/ (a subfolder of the web root)" : null,
             'Started' => $rehearsal->startedAt->format('Y-m-d H:i:s') . ' UTC',
             'Finished' => $finished ? Rehearsal::now()->format('Y-m-d H:i:s') . ' UTC' : null,
         ]);

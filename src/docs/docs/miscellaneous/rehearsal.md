@@ -157,6 +157,7 @@ They are the same with and without the runner:
 | `--release <tag\|url\|zip>` | The build to rehearse. |
 | `--report-dir <dir>` | Where results go (default `./rehearsal-<timestamp>`). |
 | `--no-admin-ui` | Leave out the `admin-ui` row (the Playwright spec). A single row re-run, such as `-- install`, leaves it out anyway. |
+| `--subfolder <path>` | Install yap under `/<path>/` of the web root (e.g. `--subfolder yap` for `https://…/yap/`) instead of the root itself, the way many shared hosts run it next to an existing site. Twilio's webhooks, the admin API, the browser and every link yap texts or mails then go through the subfolder, so a URL that loses it fails its row. The robot stays at `/__rehearsal/`. Also `REHEARSAL_SUBFOLDER`. The report's header names the subfolder. |
 | `--keep` | Leave staging up afterwards. yap stays at `http://127.0.0.1:8080`, Mailpit at `:8025` and ngrok's inspector at `:4040`, and it stays public through ngrok. Its work folder under `docker/rehearsal/.work/` keeps the release zip and, with `--upgrade`, the copy's database dump and code. Remove all of it with `docker/rehearsal/rehearse.sh --down` (the next run also does). |
 | `-- <scenario> …` | Run only these scenarios. `--no-retry` turns off the retry. |
 | `-- --geocoding-rows` | Run only the rows that geocode. See [Rehearsing BMLT Geo](#rehearsing-bmlt-geo). |
