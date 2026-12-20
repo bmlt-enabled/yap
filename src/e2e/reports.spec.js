@@ -20,6 +20,15 @@ async function selectServiceBody(page, optionName) {
   await expect(page.getByText('Loading call records...')).toHaveCount(0);
 }
 
+/** Pick a Quick Select date range and wait for the call records. */
+async function pickRange(page, label) {
+  const cdr = page.waitForResponse((r) => r.url().includes('/api/v1/reports/cdr') && r.ok());
+  await page.locator('input[readonly]').click();
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await cdr;
+  await expect(page.getByText('Loading call records...')).toHaveCount(0);
+}
+
 function cdrRows(page) {
   // The first Tabulator is the call records table; the events one is hidden.
   return page.locator('.tabulator').first().locator('.tabulator-row');
@@ -146,5 +155,52 @@ test.describe('Reports', () => {
     const meetings = await download(page, 'POI CSV (Meetings)');
     expect(meetings.name).toBe('poi-meetings.csv');
     expect(meetings.body).toBe('lat,lon,name,desc\n');
+  });
+});
+
+// Call times are stored in UTC, the range is picked in local days (#1733). The
+// seeded Brooklyn calls are late evening in New York, when the UTC date is
+// already the next day.
+test.describe('Reports in the evening, New York time', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test.beforeAll(() => {
+    resetDatabase();
+  });
+
+  test.beforeEach(async ({ authenticatedPage: page }) => {
+    // One minute after the seeded volunteer call (TestEnvironmentSeeder).
+    const now = new Date();
+    now.setUTCDate(now.getUTCDate() - 2);
+    now.setUTCHours(3, 31, 0, 0);
+    await page.clock.setFixedTime(now);
+    await openReports(page);
+  });
+
+  test('the default range includes a call made a minute ago', async ({ authenticatedPage: page }) => {
+    await selectServiceBody(page, BROOKLYN.option);
+
+    await expect(cdrRows(page).filter({ hasText: CALLS.brooklynVolunteerCall })).toHaveCount(1);
+    await expect(page.locator('#summary-meetingsearch-sms')).toHaveText('1');
+
+    const volunteers = await download(page, 'POI CSV (Volunteers)');
+    expect(volunteers.body).toContain('"Brooklyn, NY, USA"');
+
+    const metrics = await download(page, 'MetricsJSON');
+    expect(JSON.parse(metrics.body).summary).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event_id: 1, counts: 1 }),
+    ]));
+  });
+
+  test('a range of one day returns exactly that local day\'s calls', async ({ authenticatedPage: page }) => {
+    await selectServiceBody(page, 'All');
+
+    await pickRange(page, 'Today');
+    await expect(cdrRows(page)).toHaveCount(2);
+    await expect(cdrRows(page).filter({ hasText: CALLS.brooklynVolunteerCall })).toHaveCount(1);
+    await expect(cdrRows(page).filter({ hasText: CALLS.brooklynSms })).toHaveCount(1);
+
+    await pickRange(page, 'Yesterday');
+    await expect(cdrRows(page)).toHaveCount(0);
   });
 });

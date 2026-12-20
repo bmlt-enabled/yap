@@ -10,6 +10,8 @@ The admin **Reports** page shows call detail records (CDRs) collected from Twili
 
 When a call completes, Twilio sends status events to `/status.php`. Yap stores these as CDR rows you can filter and export from the Reports page. If status callbacks are missing for a number, calls may complete normally but will not appear in reports — the upgrade advisor warns about misconfigured numbers.
 
+The date range and the times in the table use your browser's timezone. A range of one day covers that day from midnight to midnight where you are.
+
 Configure the **Status Callback URL** on each Twilio phone number to point at `https://your-yap-host/status.php` (or the equivalent path if Yap lives in a subdirectory).
 
 ## Missed calls
@@ -24,4 +26,4 @@ The map view plots call volume by area code or region, useful for spotting cover
 
 ## API access
 
-Authenticated admins can query CDR data via `GET /api/v1/reports/cdr` (see API documentation at `/api/v1/documentation`).
+Authenticated admins can query CDR data via `GET /api/v1/reports/cdr` (see API documentation at `/api/v1/documentation`). `date_range_start` and `date_range_end` are compared against call times stored in UTC, so send them in UTC, for example `2026-12-19 05:00:00`.
