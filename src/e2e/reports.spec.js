@@ -29,6 +29,11 @@ async function pickRange(page, label) {
   await expect(page.getByText('Loading call records...')).toHaveCount(0);
 }
 
+/** The days with a point on the Usage Summary chart. */
+function chartDays(page) {
+  return page.locator('#metrics').evaluate((el) => [...new Set((el.data ?? []).flatMap((trace) => trace.x))]);
+}
+
 function cdrRows(page) {
   // The first Tabulator is the call records table; the events one is hidden.
   return page.locator('.tabulator').first().locator('.tabulator-row');
@@ -199,8 +204,11 @@ test.describe('Reports in the evening, New York time', () => {
     await expect(cdrRows(page)).toHaveCount(2);
     await expect(cdrRows(page).filter({ hasText: CALLS.brooklynVolunteerCall })).toHaveCount(1);
     await expect(cdrRows(page).filter({ hasText: CALLS.brooklynSms })).toHaveCount(1);
+    const today = await page.evaluate(() => new Date().toLocaleDateString('en-CA'));
+    await expect.poll(() => chartDays(page)).toEqual([today]);
 
     await pickRange(page, 'Yesterday');
     await expect(cdrRows(page)).toHaveCount(0);
+    await expect.poll(() => chartDays(page)).toEqual([]);
   });
 });

@@ -124,6 +124,11 @@ function Reports() {
         return `&date_range_start=${startDate}&date_range_end=${endDate}`;
     };
 
+    // Metrics are counted per day, so the API needs to know whose days.
+    const getTimezone = () => {
+        return `&timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`;
+    };
+
     const handleDateRangeClick = (event) => {
         setAnchorEl(event.currentTarget);
     };
@@ -250,7 +255,7 @@ function Reports() {
     const getMetricsData = async () => {
         setLoadingMetrics(true);
         try {
-            const url = `/api/v1/reports/metrics?service_body_id=${serviceBodyId}${getDateRanges()}&recurse=${recurse}`;
+            const url = `/api/v1/reports/metrics?service_body_id=${serviceBodyId}${getDateRanges()}&recurse=${recurse}${getTimezone()}`;
             const response = await apiClient.get(url);
             const data = response.data;
 
@@ -435,7 +440,7 @@ function Reports() {
 
     const handleDownloadMetricsJSON = async () => {
         try {
-            const url = `/api/v1/reports/metrics?service_body_id=${serviceBodyId}${getDateRanges()}&recurse=${recurse}`;
+            const url = `/api/v1/reports/metrics?service_body_id=${serviceBodyId}${getDateRanges()}&recurse=${recurse}${getTimezone()}`;
             const response = await apiClient.get(url);
             const blob = new Blob([JSON.stringify(response.data, null, 2)], { type: 'application/json' });
             const downloadUrl = window.URL.createObjectURL(blob);

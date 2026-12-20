@@ -562,3 +562,63 @@ test('validate sample metrics for with recurse', function () {
         ->assertHeader("Content-Type", "application/json")
         ->assertStatus(200);
 });
+
+test('metrics are grouped by day in the requested timezone', function (?string $timezone, array $expected) {
+    Sanctum::actingAs(User::factory()->admin()->create());
+    // UTC times around New York's midnight, before and after its clocks change
+    // on 2023-03-12 (from UTC-5 to UTC-4).
+    foreach ([
+        "2023-03-11 04:59:59",
+        "2023-03-11 05:00:00",
+        "2023-03-12 04:59:59",
+        "2023-03-13 03:59:59",
+        "2023-03-13 04:00:00",
+    ] as $i => $eventTime) {
+        RecordEvent::generate("tz$i", EventId::VOLUNTEER_SEARCH, $eventTime, 1053, "", RecordType::PHONE);
+    }
+
+    $response = $this->call('GET', '/api/v1/reports/metrics', array_filter([
+        "service_body_id" => 1053,
+        "date_range_start" => "2023-03-10 00:00:00",
+        "date_range_end" => "2023-03-14 23:59:59",
+        "timezone" => $timezone,
+    ]))->assertStatus(200);
+
+    $days = collect($response->json('metrics'))
+        ->where('data', '{"searchType":"1"}')
+        ->pluck('counts', 'timestamp')
+        ->all();
+    expect($days)->toBe($expected);
+})->with([
+    'UTC by default' => [null, ["2023-03-11" => 2, "2023-03-12" => 1, "2023-03-13" => 2]],
+    'behind UTC, across a clock change' => ["America/New_York", [
+        "2023-03-10" => 1, "2023-03-11" => 2, "2023-03-12" => 1, "2023-03-13" => 1,
+    ]],
+]);
+
+test('metrics split a UTC hour at a quarter-hour timezone\'s midnight', function () {
+    Sanctum::actingAs(User::factory()->admin()->create());
+    // Midnight in Nepal (UTC+5:45) is 18:15 UTC.
+    RecordEvent::generate("np1", EventId::VOLUNTEER_SEARCH, "2023-01-03 18:14:59", 1053, "", RecordType::PHONE);
+    RecordEvent::generate("np2", EventId::VOLUNTEER_SEARCH, "2023-01-03 18:15:00", 1053, "", RecordType::PHONE);
+
+    $response = $this->call('GET', '/api/v1/reports/metrics', [
+        "service_body_id" => 1053,
+        "date_range_start" => "2023-01-03 00:00:00",
+        "date_range_end" => "2023-01-03 23:59:59",
+        "timezone" => "Asia/Katmandu",
+    ])->assertStatus(200);
+
+    expect(collect($response->json('metrics'))->where('data', '{"searchType":"1"}')->pluck('counts', 'timestamp')->all())
+        ->toBe(["2023-01-03" => 1, "2023-01-04" => 1]);
+});
+
+test('metrics reject an unknown timezone', function () {
+    Sanctum::actingAs(User::factory()->admin()->create());
+    $this->call('GET', '/api/v1/reports/metrics', [
+        "service_body_id" => 1053,
+        "date_range_start" => "2023-01-03 00:00:00",
+        "date_range_end" => "2023-01-03 23:59:59",
+        "timezone" => "Mars/Olympus_Mons",
+    ])->assertStatus(422)->assertJson(["error" => "Unknown timezone"]);
+});

@@ -18,21 +18,26 @@ class ReportsRepository
         $this->settings = $settings;
     }
 
+    /**
+     * Event counts per quarter hour (UTC). Every timezone in use is a multiple
+     * of 15 minutes from UTC, so the caller can add these up into local days.
+     */
     public function getMetric($service_body_ids, $date_range_start, $date_range_end): array
     {
+        $quarterHour = "CONCAT(DATE_FORMAT(a.event_time, '%Y-%m-%d %H:'), LPAD(FLOOR(MINUTE(a.event_time) / 15) * 15, 2, '0'))";
         $placeholders = implode(',', array_fill(0, count($service_body_ids), '?'));
         $bindings = array_merge([$date_range_start, $date_range_end], $service_body_ids);
 
         return DB::select(
-            "select DATE_FORMAT(a.event_time, \"%Y-%m-%d\") as timestamp,
-       COUNT(DATE_FORMAT(a.event_time, \"%Y-%m-%d\")) as counts,
+            "select $quarterHour as timestamp,
+       COUNT(a.event_time) as counts,
        CONCAT('{\"searchType\":\"',a.event_id,'\"}') as data, IFNULL(b.service_body_id,0) as service_body_id
         from records_events a
         INNER JOIN (select callsid, IFNULL(service_body_id,0) as service_body_id from records_events
             where event_time >= ? AND event_time <= ?
             group by callsid, service_body_id) b on a.callsid = b.callsid
-            WHERE a.event_id in (1,2,3,19,20,21,23,24) and IFNULL(b.service_body_id,0) in ($placeholders)
-            GROUP BY DATE_FORMAT(a.event_time, \"%Y-%m-%d\"), a.event_id, b.service_body_id",
+            WHERE a.event_time is not null and a.event_id in (1,2,3,19,20,21,23,24) and IFNULL(b.service_body_id,0) in ($placeholders)
+            GROUP BY $quarterHour, a.event_id, b.service_body_id",
             $bindings
         );
     }

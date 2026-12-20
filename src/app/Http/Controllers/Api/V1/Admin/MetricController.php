@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\AuthorizationService;
 use App\Services\ReportsService;
+use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -41,15 +42,15 @@ class MetricController extends Controller
      *         name="date_range_start",
      *         in="query",
      *         required=true,
-     *         description="Start date for the report range",
-     *         @OA\Schema(type="string", format="date")
+     *         description="Start of the report range, in UTC",
+     *         @OA\Schema(type="string", example="2026-12-19 05:00:00")
      *     ),
      *     @OA\Parameter(
      *         name="date_range_end",
      *         in="query",
      *         required=true,
-     *         description="End date for the report range",
-     *         @OA\Schema(type="string", format="date")
+     *         description="End of the report range, in UTC, inclusive",
+     *         @OA\Schema(type="string", example="2026-12-20 04:59:59")
      *     ),
      *     @OA\Parameter(
      *         name="recurse",
@@ -57,6 +58,13 @@ class MetricController extends Controller
      *         required=false,
      *         description="Whether to include metrics from child service bodies",
      *         @OA\Schema(type="boolean")
+     *     ),
+     *     @OA\Parameter(
+     *         name="timezone",
+     *         in="query",
+     *         required=false,
+     *         description="IANA timezone whose days the metrics are grouped by",
+     *         @OA\Schema(type="string", default="UTC", example="America/New_York")
      *     ),
      *     @OA\Response(
      *         response=200,
@@ -70,6 +78,10 @@ class MetricController extends Controller
      *             @OA\Property(property="calls_by_day", type="object"),
      *             @OA\Property(property="calls_by_volunteer", type="object")
      *         )
+     *     ),
+     *     @OA\Response(
+     *         response=422,
+     *         description="Unknown timezone"
      *     )
      * )
      */
@@ -82,11 +94,18 @@ class MetricController extends Controller
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
+        // Browsers still report some zones by their older names (Asia/Calcutta).
+        $timezone = $request->get("timezone") ?? 'UTC';
+        if (!in_array($timezone, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+            return response()->json(['error' => 'Unknown timezone'], 422);
+        }
+
         $data = $this->reportsService->getMetrics(
             $serviceBodyId,
             $request->get("date_range_start"),
             $request->get("date_range_end"),
-            filter_var($request->get("recurse"), FILTER_VALIDATE_BOOLEAN)
+            filter_var($request->get("recurse"), FILTER_VALIDATE_BOOLEAN),
+            $timezone
         );
 
         return response()->json($data)

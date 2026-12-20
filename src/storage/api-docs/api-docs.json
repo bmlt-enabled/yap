@@ -192,21 +192,21 @@
                     {
                         "name": "date_range_start",
                         "in": "query",
-                        "description": "Start date for the report range",
+                        "description": "Start of the report range, in UTC",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-19 05:00:00"
                         }
                     },
                     {
                         "name": "date_range_end",
                         "in": "query",
-                        "description": "End date for the report range",
+                        "description": "End of the report range, in UTC, inclusive",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-20 04:59:59"
                         }
                     },
                     {
@@ -983,21 +983,21 @@
                     {
                         "name": "date_range_start",
                         "in": "query",
-                        "description": "Start date for the report range",
+                        "description": "Start of the report range, in UTC",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-19 05:00:00"
                         }
                     },
                     {
                         "name": "date_range_end",
                         "in": "query",
-                        "description": "End date for the report range",
+                        "description": "End of the report range, in UTC, inclusive",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-20 04:59:59"
                         }
                     },
                     {
@@ -1090,21 +1090,21 @@
                     {
                         "name": "date_range_start",
                         "in": "query",
-                        "description": "Start date for the report range",
+                        "description": "Start of the report range, in UTC",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-19 05:00:00"
                         }
                     },
                     {
                         "name": "date_range_end",
                         "in": "query",
-                        "description": "End date for the report range",
+                        "description": "End of the report range, in UTC, inclusive",
                         "required": true,
                         "schema": {
                             "type": "string",
-                            "format": "date"
+                            "example": "2026-12-20 04:59:59"
                         }
                     },
                     {
@@ -1114,6 +1114,17 @@
                         "required": false,
                         "schema": {
                             "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "timezone",
+                        "in": "query",
+                        "description": "IANA timezone whose days the metrics are grouped by",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "UTC",
+                            "example": "America/New_York"
                         }
                     }
                 ],
@@ -1148,6 +1159,9 @@
                                 }
                             }
                         }
+                    },
+                    "422": {
+                        "description": "Unknown timezone"
                     }
                 }
             }
