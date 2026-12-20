@@ -10,7 +10,6 @@ use App\Http\Middleware\DatabaseMigrations;
 use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\JsonpMiddleware;
 use App\Http\Middleware\PreventRequestsDuringMaintenance;
-use App\Http\Middleware\SessionKey;
 use App\Http\Middleware\SmsBlackhole;
 use App\Http\Middleware\StartSession;
 use App\Http\Middleware\TrimStrings;
@@ -68,7 +67,6 @@ class Kernel extends HttpKernel
         ValidatePostSize::class,
         TrimStrings::class,
         ConvertEmptyStringsToNull::class,
-        SessionKey::class,
         StartSession::class,
         ShareErrorsFromSession::class,
         ConfigCheck::class,

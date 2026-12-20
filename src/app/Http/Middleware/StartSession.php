@@ -27,7 +27,8 @@ use Throwable;
  *   is saved under another id, and the call never sees what it wrote.
  * - The session is locked from before it is loaded until after it is saved, as
  *   session_start() did in 4.x. Without this, overlapping callbacks save over
- *   each other.
+ *   each other. Nothing may load it earlier: loading merges into what is already
+ *   there, so a key removed while a webhook waited would come back.
  *
  * Laravel's own ->block() on the routes can't do this: this middleware runs in
  * the global stack, before a route is assigned to the request, because
@@ -48,7 +49,19 @@ class StartSession extends Middleware
 
     public function handle($request, Closure $next)
     {
-        if (!$this->sessionConfigured() || !$this->isTwilioWebhook($request)) {
+        if (!$this->sessionConfigured()) {
+            return $next($request);
+        }
+
+        if (!$this->isTwilioWebhook($request)) {
+            // Elsewhere a ysk only lends its values: they are copied into the
+            // request's own session.
+            if ($request->has('ysk')) {
+                $session = $this->manager->driver();
+                $session->setId($request->input('ysk'));
+                $session->start();
+            }
+
             return parent::handle($request, $next);
         }
 

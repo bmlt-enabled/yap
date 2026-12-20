@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\FakeHttp;
 use Tests\Support\WebhookProcess;
@@ -76,6 +77,26 @@ test('a webhook holds the lock on its session until it is done', function () {
 
     expect($freeDuringRequest)->toBeFalse()
         ->and($isFree())->toBeTrue();
+});
+
+test('a webhook that waited for the lock does not bring back what was removed meanwhile', function () {
+    $ysk = Str::random(40);
+    $handler = app('session.store')->getHandler();
+    $handler->write($ysk, serialize(['call_state' => 'STARTED', 'removed' => 'old']));
+    $lock = Cache::lock("session:{$ysk}", 60);
+    $lock->get();
+    // The webhook holding the lock removes the key and finishes while this one waits.
+    $waited = false;
+    Sleep::whenFakingSleep(function () use ($handler, $ysk, $lock, &$waited) {
+        $waited = true;
+        $handler->write($ysk, serialize(['call_state' => 'STARTED']));
+        $lock->release();
+    });
+
+    $this->call('GET', '/gender-routing-response.php', ['Digits' => '2', 'ysk' => $ysk])->assertStatus(200);
+
+    expect($waited)->toBeTrue()
+        ->and(savedSession($ysk))->toHaveKey('Gender')->not->toHaveKey('removed');
 });
 
 test('a webhook that cannot get the lock still answers the call', function (array $config) {
