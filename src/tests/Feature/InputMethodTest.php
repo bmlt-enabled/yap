@@ -18,8 +18,8 @@ test('search for volunteers', function ($method) {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for someone to talk to by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for someone to talk to by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -39,10 +39,10 @@ test('search for meetings in french', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="fr-CA">Meeting search results will also be sent to you by SMS text message.</Say>',
+            '<Say voice="Polly.Chantal" language="fr-CA">Meeting search results will also be sent to you by SMS text message.</Say>',
             '<Gather language="fr-CA" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=2" method="GET">',
-            '<Say voice="alice" language="fr-CA">faites-le un pour rechercher réunions par ville ou région</Say>',
-            '<Say voice="alice" language="fr-CA">faites-le deux pour rechercher réunions par code postal</Say>',
+            '<Say voice="Polly.Chantal" language="fr-CA">faites-le un pour rechercher réunions par ville ou région</Say>',
+            '<Say voice="Polly.Chantal" language="fr-CA">faites-le deux pour rechercher réunions par code postal</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -60,8 +60,8 @@ test('search for volunteers with word overrides with session', function ($method
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">press one to search for someone to talk to by foo or bar</Say>',
-            '<Say voice="alice" language="en-US">press two to search for someone to talk to by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for someone to talk to by foo or bar</Say>',
+            '<Say voice="woman" language="en-US">press two to search for someone to talk to by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -79,8 +79,8 @@ test('search for volunteers with word overrides with querystring', function ($me
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">press one to search for someone to talk to by bar or foo</Say>',
-            '<Say voice="alice" language="en-US">press two to search for someone to talk to by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for someone to talk to by bar or foo</Say>',
+            '<Say voice="woman" language="en-US">press two to search for someone to talk to by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -98,10 +98,10 @@ test('search for meetings', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
+            '<Say voice="woman" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=2" method="GET">',
-            '<Say voice="alice" language="en-US">press one to search for meetings by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for meetings by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -270,12 +270,12 @@ test('menu with meeting search option with jft and spad enabled', function ($met
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
+            '<Say voice="woman" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=2" method="GET">',
-            '<Say voice="alice" language="en-US">press one to search for meetings by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings by zip code</Say>',
-            '<Say voice="alice" language="en-US">press three to listen to the just for today</Say>',
-            '<Say voice="alice" language="en-US">press four to listen to the spiritual principle a day</Say>',
+            '<Say voice="woman" language="en-US">press one to search for meetings by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings by zip code</Say>',
+            '<Say voice="woman" language="en-US">press three to listen to the just for today</Say>',
+            '<Say voice="woman" language="en-US">press four to listen to the spiritual principle a day</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -317,11 +317,11 @@ test('play custom title', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
+            '<Say voice="woman" language="en-US">Meeting search results will also be sent to you by SMS text message.</Say>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=2" method="GET">',
-            '<Say voice="alice" language="en-US">Test Helpline</Say>',
-            '<Say voice="alice" language="en-US">press one to search for meetings by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings by zip code</Say>',
+            '<Say voice="woman" language="en-US">Test Helpline</Say>',
+            '<Say voice="woman" language="en-US">press one to search for meetings by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -337,7 +337,7 @@ test('invalid search', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">you might have an invalid entry</Say>',
+            '<Say voice="woman" language="en-US">you might have an invalid entry</Say>',
             '<Redirect>index.php</Redirect>',
             '</Response>'
         ], false);
@@ -356,10 +356,10 @@ test('retry message loop with custom message', function ($method) {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">You Failed Son!</Say>',
+            '<Say voice="woman" language="en-US">You Failed Son!</Say>',
             '<Pause length="1"/>',
-            '<Say voice="alice" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for someone to talk to by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for someone to talk to by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -377,10 +377,10 @@ test('retry message loop with location message', function ($method) {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method-result.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">sorry, could not find location, please retry your entry</Say>',
+            '<Say voice="woman" language="en-US">sorry, could not find location, please retry your entry</Say>',
             '<Pause length="1"/>',
-            '<Say voice="alice" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
-            '<Say voice="alice" language="en-US">press two to search for someone to talk to by zip code</Say>',
+            '<Say voice="woman" language="en-US">press one to search for someone to talk to by city or suburb</Say>',
+            '<Say voice="woman" language="en-US">press two to search for someone to talk to by zip code</Say>',
             '</Gather>',
             '</Response>'
         ], false);

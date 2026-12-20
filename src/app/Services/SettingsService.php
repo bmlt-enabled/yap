@@ -120,6 +120,22 @@ class SettingsService
         "fr-CA" => "Français (Canada)",
         "it-IT" => "Italian (Italy)"
     ];
+    /**
+     * The default `<lang>_voice` for each language. Twilio retired the `alice`
+     * voice in 2023 and redirects it per language; these are the voices it
+     * redirects to, so callers hear what they did before. es-US isn't in
+     * Twilio's redirect table, and `alice` is silent there with no error (#1729).
+     * A language missing here (pig-latin) uses the `voice` setting.
+     * https://www.twilio.com/en-us/changelog/end-support-alice-text-to-speech-voice-2023
+     */
+    private array $default_voices = [
+        "en-US" => "woman",
+        "en-AU" => "Polly.Nicole",
+        "es-US" => "Polly.Lupe",
+        "pt-BR" => "Polly.Camila",
+        "fr-CA" => "Polly.Chantal",
+        "it-IT" => "woman"
+    ];
     private array $available_prompts = [
         "greeting",
         "voicemail_greeting",
@@ -157,8 +173,8 @@ class SettingsService
         foreach ($this->available_languages as $available_language_key => $available_language_value) {
             foreach ($this->available_prompts as $available_prompt) {
                 $this->allowlist[str_replace("-", "_", $available_language_key) . "_" . $available_prompt] = [ 'description' => '', 'default' => null, 'overridable' => true, 'hidden' => false];
-                $this->allowlist[str_replace("-", "_", $available_language_key) . "_voice"] = [ 'description' => '', 'default' => 'alice', 'overridable' => true, 'hidden' => false];
             }
+            $this->allowlist[str_replace("-", "_", $available_language_key) . "_voice"] = [ 'description' => '/general/language-options', 'default' => $this->default_voices[$available_language_key] ?? null, 'overridable' => true, 'hidden' => false];
         }
 
         $this->shortLanguage = $this->getWordLanguage() === "da-DK" ? "dk" : explode("-", $this->getWordLanguage())[0];

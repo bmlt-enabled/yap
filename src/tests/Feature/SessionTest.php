@@ -15,9 +15,9 @@ test('clear the session', function ($method) {
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method.php" method="GET">',
             '<Pause length="2"/>',
-            '<Say voice="alice" language="en-US">bro</Say>',
-            '<Say voice="alice" language="en-US">press one to find someone to talk to</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings</Say>',
+            '<Say voice="woman" language="en-US">bro</Say>',
+            '<Say voice="woman" language="en-US">press one to find someone to talk to</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -38,9 +38,9 @@ test('clear the session', function ($method) {
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method.php" method="GET">',
             '<Pause length="2"/>',
-            '<Say voice="alice" language="en-US">Test Helpline</Say>',
-            '<Say voice="alice" language="en-US">press one to find someone to talk to</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings</Say>',
+            '<Say voice="woman" language="en-US">Test Helpline</Say>',
+            '<Say voice="woman" language="en-US">press one to find someone to talk to</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -57,9 +57,9 @@ test('session initialize', function ($method) {
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method.php" method="GET">',
             '<Pause length="2"/>',
-            '<Say voice="alice" language="en-US">son</Say>',
-            '<Say voice="alice" language="en-US">press one to find someone to talk to</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings</Say>',
+            '<Say voice="woman" language="en-US">son</Say>',
+            '<Say voice="woman" language="en-US">press one to find someone to talk to</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -80,9 +80,9 @@ test('session initialize', function ($method) {
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method.php" method="GET">',
             '<Pause length="2"/>',
-            '<Say voice="alice" language="en-US">Test Helpline</Say>',
-            '<Say voice="alice" language="en-US">press one to find someone to talk to</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings</Say>',
+            '<Say voice="woman" language="en-US">Test Helpline</Say>',
+            '<Say voice="woman" language="en-US">press one to find someone to talk to</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings</Say>',
             '</Gather>',
             '</Response>'
         ], false);
@@ -96,9 +96,9 @@ test('session initialize', function ($method) {
             '<Response>',
             '<Gather language="en-US" input="dtmf" numDigits="1" timeout="10" speechTimeout="auto" action="input-method.php" method="GET">',
             '<Pause length="2"/>',
-            '<Say voice="alice" language="en-US">son</Say>',
-            '<Say voice="alice" language="en-US">press one to find someone to talk to</Say>',
-            '<Say voice="alice" language="en-US">press two to search for meetings</Say>',
+            '<Say voice="woman" language="en-US">son</Say>',
+            '<Say voice="woman" language="en-US">press one to find someone to talk to</Say>',
+            '<Say voice="woman" language="en-US">press two to search for meetings</Say>',
             '</Gather>',
             '</Response>'
         ], false);

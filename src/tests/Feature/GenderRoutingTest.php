@@ -8,7 +8,7 @@ test('invalid entry', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">you might have an invalid entry</Say>',
+            '<Say voice="woman" language="en-US">you might have an invalid entry</Say>',
             '<Redirect method="GET">gender-routing.php</Redirect>',
             '</Response>'
         ], false);
@@ -36,7 +36,7 @@ test('initial gender selection', function () {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" hints="" input="dtmf" timeout="10" speechTimeout="auto" action="gender-routing-response.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'press one to talk to a man, press two to talk to a woman</Say>',
             '</Gather>',
             '</Response>'
@@ -53,7 +53,7 @@ test('initial gender selection with no preference option enabled', function () {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" hints="" input="dtmf" timeout="10" speechTimeout="auto" action="gender-routing-response.php?SearchType=1" method="GET">',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'press one to talk to a man, press two to talk to a woman, press three to speak to either</Say>',
             '</Gather>',
             '</Response>'
