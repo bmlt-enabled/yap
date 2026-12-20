@@ -54,7 +54,7 @@ test('force number wth captcha', function ($method) {
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" hints="" input="dtmf" timeout="15" numDigits="1" action="helpline-search.php?CaptchaVerified=1&amp;ForceNumber=%2B19998887777&amp;ysk='.getSessionCookieValue($response).'">',
-            '<Say voice="alice" language="en-US">Test Helpline...press any key to continue</Say>',
+            '<Say voice="woman" language="en-US">Test Helpline...press any key to continue</Say>',
             '</Gather>',
             '<Hangup/>',
             '<Dial>',
@@ -79,7 +79,7 @@ test('force number wth captcha w/waiting message querystring setting', function 
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather language="en-US" hints="" input="dtmf" timeout="15" numDigits="1" action="helpline-search.php?CaptchaVerified=1&amp;ForceNumber=%2B19998887777&amp;ysk='.getSessionCookieValue($response).'&amp;WaitingMessage=1">',
-            '<Say voice="alice" language="en-US">Test Helpline...press any key to continue</Say>',
+            '<Say voice="woman" language="en-US">Test Helpline...press any key to continue</Say>',
             '</Gather>',
             '<Hangup/>',
             '<Dial>',
@@ -153,7 +153,7 @@ test('valid search, volunteer routing, by location', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please wait while we connect your call</Say>',
+            '<Say voice="woman" language="en-US">please wait while we connect your call</Say>',
             '<Dial>',
             '<Conference waitUrl="https://twimlets.com/holdmusic?Bucket=com.twilio.music.classical" statusCallback="helpline-dialer.php?service_body_id=1060&amp;Caller=+12125551212&amp;ysk='.getSessionCookieValue($response).'" startConferenceOnEnter="false" endConferenceOnExit="true" statusCallbackMethod="GET" statusCallbackEvent="start join end leave" waitMethod="GET" beep="false">1060_fake_conference</Conference>',
             '</Dial>',
@@ -192,7 +192,7 @@ test('valid search, volunteer routing', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please wait while we connect your call</Say>',
+            '<Say voice="woman" language="en-US">please wait while we connect your call</Say>',
             '<Dial>',
             '<Conference waitUrl="https://twimlets.com/holdmusic?Bucket=com.twilio.music.classical" statusCallback="helpline-dialer.php?service_body_id=1053&amp;Caller=+12125551212&amp;ysk='.getSessionCookieValue($response).'" startConferenceOnEnter="false" endConferenceOnExit="true" statusCallbackMethod="GET" statusCallbackEvent="start join end leave" waitMethod="GET" beep="false">',
             '1053_fake_conference',
@@ -224,7 +224,7 @@ test('valid search with coordinates override, volunteer routing, announce servic
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please stand by... relocating your call to... Eastern Long Island Area Service</Say>',
+            '<Say voice="woman" language="en-US">please stand by... relocating your call to... Eastern Long Island Area Service</Say>',
             '<Dial>',
             '<Number sendDigits="w">'.$dialedNumber.'</Number>',
             '</Dial>',
@@ -265,7 +265,7 @@ test('valid search, volunteer routing, announce service body name', function ($m
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please stand by... relocating your call to Finger Lakes Area Service</Say>',
+            '<Say voice="woman" language="en-US">please stand by... relocating your call to Finger Lakes Area Service</Say>',
             '<Dial>',
             '<Conference waitUrl="https://twimlets.com/holdmusic?Bucket=com.twilio.music.classical" statusCallback="helpline-dialer.php?service_body_id=1053&amp;Caller=+12125551212&amp;ysk='.getSessionCookieValue($response).'" startConferenceOnEnter="false" endConferenceOnExit="true" statusCallbackMethod="GET" statusCallbackEvent="start join end leave" waitMethod="GET" beep="false">',
             '1053_fake_conference',
@@ -300,7 +300,7 @@ test('valid search, helpline field routing', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please stand by... relocating your call to... Finger Lakes Area Service</Say>',
+            '<Say voice="woman" language="en-US">please stand by... relocating your call to... Finger Lakes Area Service</Say>',
             '<Dial><Number sendDigits="ww1">888-557-1667</Number></Dial>',
             '</Response>'
         ], false);
@@ -409,7 +409,7 @@ test('valid search, volunteer direct', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">please wait while we connect your call</Say>',
+            '<Say voice="woman" language="en-US">please wait while we connect your call</Say>',
             '<Dial>',
             '<Conference waitUrl="https://twimlets.com/holdmusic?Bucket=com.twilio.music.classical" statusCallback="helpline-dialer.php?service_body_id=46&amp;Caller=+12125551212&amp;ysk='.getSessionCookieValue($response).'" startConferenceOnEnter="false" endConferenceOnExit="true" statusCallbackMethod="GET" statusCallbackEvent="start join end leave" waitMethod="GET" beep="false">',
             '46_fake_conference',

@@ -23,9 +23,11 @@ You can also change the spoken language accent.  There is a wide variety.  See t
 An example would be using an Australian English Accent.  Set your config.php to:
 
 ```php
-static $voice = "alice";
 static $language = "en-AU";
-``` 
+static $en_AU_voice = "Polly.Russell";
+```
+
+See [Mixing languages and voices](#mixing-languages-and-voices) for the default voice of each language.
 
 ### Language Call Routing
 
@@ -53,10 +55,26 @@ static $language_selections_greeting = "https://example.org/test.mp3";
 
 ### Mixing languages and voices
 
-Voices can be configured for every language option.  For example for Spanish:
+Each language has its own voice setting, `<lang>_voice`, with the language code written with an underscore.  For example for Spanish:
 
 ```php
-es_US_voice = "Polly.Penelope";
+static $es_US_voice = "Polly.Penelope";
 ```
+
+If you don't set one, the language uses its default:
+
+| Language | Setting | Default voice |
+|----------|---------|---------------|
+| English (`en-US`) | `en_US_voice` | `woman` |
+| English, Australian (`en-AU`) | `en_AU_voice` | `Polly.Nicole` |
+| Spanish, United States (`es-US`) | `es_US_voice` | `Polly.Lupe` |
+| Portuguese, Brazil (`pt-BR`) | `pt_BR_voice` | `Polly.Camila` |
+| French, Canada (`fr-CA`) | `fr_CA_voice` | `Polly.Chantal` |
+| Italian (`it-IT`) | `it_IT_voice` | `woman` |
+| Pig latin (`pig-latin`) | `pig_latin_voice` | the `voice` setting (`Polly.Kendra`) |
+
+The `voice` setting only applies to a language that has no default in this table.  To change the voice for any other language, set its `<lang>_voice`.
+
+Choose a voice that Twilio lists for that language.  With a combination Twilio doesn't support, callers can hear silence, and neither Twilio nor Yap reports an error.  Don't use `alice`: Twilio has retired it, and it is silent in `es-US`.
 
 If you want to route calls to volunteers by language, see the section on Language in [Specialized Routing](../../helpline/specialized-routing/).

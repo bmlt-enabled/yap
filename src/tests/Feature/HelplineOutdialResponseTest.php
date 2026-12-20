@@ -60,7 +60,7 @@ test('join volunteer to conference', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'A volunteer has already joined the call... goodbye</Say>',
             '<Hangup/>',
             '</Response>'
@@ -90,7 +90,7 @@ test('waiting for the volunteer to press 1 to answer the call', function ($metho
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
             '<Gather actionOnEmptyResult="1" numDigits="1" timeout="15" action="helpline-answer-response.php?conference_name=abc&amp;service_body_id=1&amp;ysk='.getSessionCookieValue($response).'" method="GET">',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'you have a call from the helpline, press 1 to accept.  press any other key to hangup.</Say>',
             '</Gather>',
             '</Response>'
@@ -148,7 +148,7 @@ test('the caller hung up before the call was answered', function ($method) {
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'unfortunately the caller hung up before we could connect you.  Good bye.',
             '</Say>',
             '<Hangup/>',
@@ -174,7 +174,7 @@ test('the caller hung up and the conference already ended before the volunteer a
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'unfortunately the caller hung up before we could connect you.  Good bye.',
             '</Say>',
             '<Hangup/>',
@@ -203,7 +203,7 @@ test('conference lookup fails with a Twilio error when the volunteer answers', f
         ->assertSeeInOrderExact([
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<Response>',
-            '<Say voice="alice" language="en-US">',
+            '<Say voice="woman" language="en-US">',
             'unfortunately the caller hung up before we could connect you.  Good bye.',
             '</Say>',
             '<Hangup/>',

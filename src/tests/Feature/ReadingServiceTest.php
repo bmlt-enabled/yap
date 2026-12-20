@@ -102,9 +102,9 @@ test('the JFT is read out over voice', function ($method) {
         ->assertStatus(200)
         ->assertHeader('Content-Type', 'text/xml; charset=utf-8')
         ->assertSeeInOrder([
-            '<Say voice="alice" language="en-US">November 07, 2026</Say>',
-            '<Say voice="alice" language="en-US">Feeling God\'s will</Say>',
-            '<Say voice="alice" language="en-US">Page 325</Say>',
+            '<Say voice="woman" language="en-US">November 07, 2026</Say>',
+            '<Say voice="woman" language="en-US">Feeling God\'s will</Say>',
+            '<Say voice="woman" language="en-US">Page 325</Say>',
             'Just for Today: I will pray',
             'NA World Services, Inc. All Rights Reserved</Say>',
         ], false);
@@ -118,8 +118,8 @@ test('the SPAD is read out over voice', function ($method) {
         ->assertStatus(200)
         ->assertHeader('Content-Type', 'text/xml; charset=utf-8')
         ->assertSeeInOrder([
-            '<Say voice="alice" language="en-US">November 07, 2026</Say>',
-            '<Say voice="alice" language="en-US">Purpose and Our Path Forward</Say>',
+            '<Say voice="woman" language="en-US">November 07, 2026</Say>',
+            '<Say voice="woman" language="en-US">Purpose and Our Path Forward</Say>',
             'Living Clean, Chapter 1',
             "I can't predict the future",
             'NA World Services, Inc. All Rights Reserved</Say>',
