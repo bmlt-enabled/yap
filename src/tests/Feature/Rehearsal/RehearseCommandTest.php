@@ -1279,3 +1279,31 @@ test('concurrent-callers: without a fifth number the row is skipped, and the run
         ->and(rehearsalReport())->toContain('⏭️ skipped')
         ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is not set');
 });
+
+test('a staging install in a subfolder is named in the report, and the helpline points at it there', function () {
+    fakeStaging();
+    putenv('REHEARSAL_BASE_URL=https://staging.ngrok.test/yap');
+    try {
+        $this->world->onPlace(fn (string $sid) => $this->world->heard($sid, R_MENU));
+        $voiceUrls = [];
+        $this->world->onPlace(function () use (&$voiceUrls) {
+            $voiceUrls[] = helplineVoiceUrl($this->world);
+        });
+        runRehearsal(['scenarios' => ['blocklist'], '--no-retry' => true]);
+    } finally {
+        putenv('REHEARSAL_BASE_URL=' . R_REHEARSAL_ENV['REHEARSAL_BASE_URL']);
+    }
+
+    expect(rehearsalReport())->toContain('- **Installed under:** /yap/ (a subfolder of the web root)')
+        ->and($voiceUrls)->not->toBeEmpty();
+    foreach ($voiceUrls as $url) {
+        expect($url)->toStartWith('https://staging.ngrok.test/yap/index.php');
+    }
+});
+
+test('a staging install at the web root has no subfolder line', function () {
+    fakeStaging();
+    runRehearsal(['scenarios' => ['blocklist'], '--no-retry' => true]);
+
+    expect(rehearsalReport())->not->toContain('Installed under');
+});

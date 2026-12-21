@@ -22,6 +22,9 @@
 #                             (local only; never give CI production data)
 #   --report-dir <dir>        where results go (default: ./rehearsal-<timestamp>)
 #   --no-admin-ui             leave out the admin-ui row (the Playwright spec)
+#   --subfolder <path>        install yap under /<path>/ instead of the web
+#                             root, as many shared hosts do (default:
+#                             $REHEARSAL_SUBFOLDER, or none)
 #   --keep                    leave the environment running afterwards
 #   --down                    tear down what --keep left (containers, volumes
 #                             and work folders), then exit
@@ -66,6 +69,7 @@ while [[ $# -gt 0 ]]; do
         --upgrade) UPGRADE_CODE="$2"; UPGRADE_DUMP="$3"; shift 3 ;;
         --report-dir) REPORT_DIR="$2"; shift 2 ;;
         --no-admin-ui) ADMIN_UI=0; shift ;;
+        --subfolder) REHEARSAL_SUBFOLDER="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
         --) shift; REHEARSE_ARGS=("$@"); break ;;
         --down) DOWN=1; shift ;;
@@ -164,6 +168,24 @@ if [[ -e "$REHEARSAL_SNAPSHOT" ]]; then
     exit 1
 fi
 
+# --- where yap is installed -----------------------------------------------------
+# A subfolder (REHEARSAL_SUBFOLDER or --subfolder, e.g. yap) puts yap under
+# /yap/ of the web root, as on a shared host's existing site: every URL yap
+# builds for Twilio, the mails and the texts must then carry it. The robot
+# stays at /__rehearsal/, outside yap.
+SUBFOLDER="${REHEARSAL_SUBFOLDER:-}"
+SUBFOLDER="${SUBFOLDER#/}"
+SUBFOLDER="${SUBFOLDER%/}"
+# Each part starts with a letter or digit: no "..", and nothing that could be
+# the robot's /__rehearsal/.
+if [[ -n "$SUBFOLDER" && ! "$SUBFOLDER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ ]]; then
+    echo "rehearse.sh: --subfolder takes a path like yap or helpline/yap (each part a letter or digit, then letters, digits, '.', '_' or '-'), not $SUBFOLDER" >&2
+    exit 2
+fi
+SUB_PATH="${SUBFOLDER:+/$SUBFOLDER}"
+export YAP_SUBFOLDER="$SUBFOLDER"
+export YAP_REHEARSAL_CONFIG="/var/www/html$SUB_PATH/config.php"
+
 # --- the release zip ----------------------------------------------------------
 if [[ -f "$RELEASE" ]]; then
     # Not REHEARSAL_ZIP: that is the postal code the rehearsal searches.
@@ -207,6 +229,8 @@ if [[ -n "$UPGRADE_CODE" ]]; then
     export REHEARSAL_UPGRADE=1 REHEARSAL_UPGRADE_DIR="$WORK/upgrade"
     LABEL="$LABEL (upgrade from a 4.5.3 copy)"
 fi
+
+[[ -n "$SUBFOLDER" ]] && LABEL="$LABEL (installed under $SUB_PATH/)"
 
 YAP_PORT="${REHEARSAL_YAP_PORT:-8080}"
 # Where this script reaches the ports docker-compose.yml publishes on the
@@ -272,9 +296,9 @@ teardown() {
     rm -rf "$WORK"/yap-rehearsal-admin-ui-*
     echo "== collecting staging logs"
     "${COMPOSE[@]}" logs --no-color yap 2>&1 | redact > "$REPORT_DIR/staging-apache.log"
-    "${COMPOSE[@]}" exec -T yap sh -c 'cat storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"
+    "${COMPOSE[@]}" exec -T yap sh -c 'cat "/var/www/html${YAP_SUBFOLDER:+/$YAP_SUBFOLDER}"/storage/logs/*.log 2>/dev/null' | redact > "$REPORT_DIR/staging-laravel.log"
     if [[ "$KEEP" == "1" ]]; then
-        echo "== left running (--keep): http://127.0.0.1:${YAP_PORT}${PUBLIC_URL:+, and publicly at $PUBLIC_URL}"
+        echo "== left running (--keep): http://127.0.0.1:${YAP_PORT}${SUB_PATH}${PUBLIC_URL:+, and publicly at $PUBLIC_URL$SUB_PATH}"
         local kept="the release zip"
         [[ -n "$UPGRADE_CODE" ]] && kept="$kept, and the real install's database dump and code"
         echo "   $WORK keeps $kept."
@@ -350,14 +374,14 @@ echo "   public URL: $PUBLIC_URL"
 # The Google Maps key the install really uses: the rehearsal's, or in upgrade
 # mode the old install's when none is given. Both redactors mask it. With BMLT
 # Geo the install has none.
-INSTALL_GOOGLE_KEY="$("${COMPOSE[@]}" exec -T yap php -r 'include "/var/www/html/config.php"; echo $google_maps_api_key ?? "";' 2>/dev/null || true)"
+INSTALL_GOOGLE_KEY="$("${COMPOSE[@]}" exec -T yap sh -c 'php -r "include \$argv[1]; echo \$google_maps_api_key ?? \"\";" "/var/www/html${YAP_SUBFOLDER:+/$YAP_SUBFOLDER}/config.php"' 2>/dev/null || true)"
 if [[ -n "$INSTALL_GOOGLE_KEY" ]]; then
     [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::add-mask::$INSTALL_GOOGLE_KEY"
     export REHEARSAL_GOOGLE_MAPS_API_KEY="$INSTALL_GOOGLE_KEY"
 fi
 
-export REHEARSAL_BASE_URL="$PUBLIC_URL"
-export REHEARSAL_ADMIN_URL="$LOCAL_URL"
+export REHEARSAL_BASE_URL="$PUBLIC_URL$SUB_PATH"
+export REHEARSAL_ADMIN_URL="$LOCAL_URL$SUB_PATH"
 export REHEARSAL_ROBOT_URL="$PUBLIC_URL/__rehearsal/index.php"
 export REHEARSAL_ROBOT_POLL_URL="$LOCAL_URL/__rehearsal/index.php"
 export REHEARSAL_MAILPIT_URL="$MAILPIT_URL"
@@ -367,9 +391,9 @@ if [[ "${REHEARSAL_UPGRADE:-0}" == "1" ]]; then
     echo "== one-time database upgrade (System Health → Upgrade database)"
     TOKEN="$(curl -fsS -H 'Accept: application/json' -H 'Content-Type: application/json' \
         -d "$(php -r 'echo json_encode(["username" => getenv("REHEARSAL_ADMIN_USERNAME"), "password" => getenv("REHEARSAL_ADMIN_PASSWORD")]);')" \
-        "$LOCAL_URL/api/v1/login" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["token"] ?? "";')"
+        "$LOCAL_URL$SUB_PATH/api/v1/login" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["token"] ?? "";')"
     [[ -n "$TOKEN" ]] || { echo "rehearse.sh: could not log in to the upgraded install" >&2; exit 1; }
-    curl -fsS -X POST -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" "$LOCAL_URL/api/v1/databaseSchema/upgrade" \
+    curl -fsS -X POST -H 'Accept: application/json' -H "Authorization: Bearer $TOKEN" "$LOCAL_URL$SUB_PATH/api/v1/databaseSchema/upgrade" \
         | redact | tee "$REPORT_DIR/database-upgrade.json"
     echo
     # The copy is upgraded: now remove every real contact and credential in
