@@ -159,13 +159,36 @@ class VolunteerClaimService
     }
 
     /**
+     * A volunteer joined the caller dial $dialId rang them for: release every
+     * claim that dial made. The volunteer who joined is on a call now, which
+     * Twilio's in-progress list reports; the others a blast rang are free for
+     * the next caller, though their phones may ring on until the leg rings out.
+     * Takes the lock, as claim() runs under it.
+     */
+    public function dialAnswered(int|string $serviceBodyId, string $dialId): void
+    {
+        $this->whileChoosing($serviceBodyId, function () use ($serviceBodyId, $dialId) {
+            try {
+                $claims = $this->read($serviceBodyId);
+                $left = array_values(array_filter($claims, fn (array $claim) => $claim['dial'] !== $dialId));
+                if (count($left) !== count($claims)) {
+                    $this->write($serviceBodyId, $left);
+                    Log::debug("Released the claims of answered dial {$dialId} for service body {$serviceBodyId}");
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Could not release the claims of answered dial {$dialId} for service body {$serviceBodyId}: " . $e->getMessage());
+            }
+        });
+    }
+
+    /**
      * A volunteer leg ended: release the claim its dial ($dialId) made on the
      * volunteer it called. $called is the number as Twilio reports it
      * (E.164), and $homes the numbers the leg came from, so a volunteer typed
      * in national format is compared in the country Twilio dialed them in
-     * (PhoneNumbers::same()). Without a dial id (a leg dialed before dial ids
-     * existed) the first claim on the number is released. Takes the lock, as
-     * claim() runs under it.
+     * (PhoneNumbers::same()). A leg without a dial id (dialed before dial ids
+     * existed) releases only a claim made without one, never another dial's.
+     * Takes the lock, as claim() runs under it.
      *
      * @param iterable<string> $homes
      */
@@ -211,7 +234,7 @@ class VolunteerClaimService
         try {
             $claims = $this->read($serviceBodyId);
             foreach ($claims as $index => $claim) {
-                if ($dialId !== null && $claim['dial'] !== $dialId) {
+                if ($claim['dial'] !== $dialId) {
                     continue;
                 }
                 $matches = $exact

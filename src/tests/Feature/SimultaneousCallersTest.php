@@ -121,16 +121,20 @@ beforeEach(function () {
         return $context;
     });
 
-    // Nobody has answered yet: Twilio lists no in-progress call. Every
+    // Nobody has answered yet: Twilio lists no in-progress call, unless
+    // $this->inProgress holds some. Every
     // volunteer yap dials is recorded in $this->dialed, and the status
     // callback yap gave that leg in $this->legCallbacks.
     $this->dialed = [];
     $this->legCallbacks = [];
+    $this->legAnswerUrls = [];
     $callList = mock('Twilio\Rest\Api\V2010\Account\CallList');
-    $callList->shouldReceive('read')->with(['status' => TwilioCallStatus::INPROGRESS])->andReturn([]);
+    $this->inProgress = [];
+    $callList->shouldReceive('read')->with(['status' => TwilioCallStatus::INPROGRESS])->andReturnUsing(fn () => $this->inProgress);
     $callList->shouldReceive('create')->andReturnUsing(function ($to, $from, $options) {
         $this->dialed[] = $to;
         $this->legCallbacks[] = $options['statusCallback'];
+        $this->legAnswerUrls[] = $options['url'];
         return mock('Twilio\Rest\Api\V2010\Account\CallInstance');
     });
     $this->twilioClient->calls = $callList;
@@ -153,6 +157,23 @@ beforeEach(function () {
         parse_str((string) parse_url($this->legCallbacks[$nth], PHP_URL_QUERY), $query);
 
         return $query;
+    };
+
+    // The volunteer on the $nth leg yap dialed picks up and presses 1, as
+    // Twilio would: the leg's answer URL, then the action of its gather.
+    $this->volunteerJoins = function (int $nth) {
+        parse_str((string) parse_url($this->legAnswerUrls[$nth], PHP_URL_QUERY), $query);
+        $twiml = $this->call('GET', '/helpline-outdial-response.php', $query + [
+            'CallSid' => "leg-{$nth}",
+            'Called' => $this->dialed[$nth],
+        ])->assertStatus(200)->getContent();
+        preg_match('/action="([^"]+)"/', $twiml, $action);
+        parse_str((string) parse_url(html_entity_decode($action[1]), PHP_URL_QUERY), $query);
+        $this->call('GET', '/helpline-answer-response.php', $query + [
+            'Digits' => '1',
+            'CallSid' => "leg-{$nth}",
+            'Called' => $this->dialed[$nth],
+        ])->assertStatus(200);
     };
 
     // A volunteer leg ends, reported to the status callback yap gave it, as
@@ -230,9 +251,7 @@ test('each final status of a volunteer leg releases its claim', function (string
     expect(($this->claimed)())->toBe([CLAIM_V1]);
 
     // Blasted legs report to the noop callback, which carries the service body.
-    $this->call('GET', '/helpline-dialer.php', [
-        'noop' => '1',
-        'service_body_id' => $this->serviceBodyId,
+    $this->call('GET', '/helpline-dialer.php', ['noop' => '1'] + ($this->legCallback)(0) + [
         'CallSid' => 'leg',
         'CallStatus' => $status,
         'From' => CLAIM_HELPLINE,
@@ -285,9 +304,7 @@ test('blasting: numbers another blast is ringing are left out, and freed when th
         ->and($this->voicemail)->toBe(['caller-second']);
 
     // Volunteer 2 turns the first blast down: a third caller rings only them.
-    $this->call('GET', '/helpline-dialer.php', [
-        'noop' => '1',
-        'service_body_id' => $this->serviceBodyId,
+    $this->call('GET', '/helpline-dialer.php', ($this->legCallback)(1) + [
         'CallStatus' => TwilioCallStatus::COMPLETED,
         'From' => CLAIM_HELPLINE,
         'To' => CLAIM_V2_E164,
@@ -459,14 +476,61 @@ test('a volunteer dialed twice holds two claims, and each leg releases one', fun
     expect(($this->claimed)())->toBe([]);
 });
 
-test('a leg from before dial ids releases the first claim on its number', function () {
+test('a leg from before dial ids releases only a claim from before dial ids', function () {
     $claims = app(VolunteerClaimService::class);
-    $claims->claim($this->serviceBodyId, [CLAIM_V1], 20, 'older');
     $claims->claim($this->serviceBodyId, [CLAIM_V1], 20, 'newer');
 
+    // A claim on this number made by a dial with an id is not this leg's.
     $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE]);
-
     expect(array_column(Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId)), 'dial'))->toBe(['newer']);
+
+    // One stored before the upgrade, with no dial id, is.
+    $stored = Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId));
+    $stored[] = ['number' => CLAIM_V1, 'until' => now()->getTimestamp() + 50];
+    Cache::put(VolunteerClaimService::claimsKey($this->serviceBodyId), $stored, 50);
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE]);
+    expect(array_column(Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId)), 'dial'))->toBe(['newer']);
+});
+
+test('blasting: once a volunteer joins, the others the blast rang are free for the next caller', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::BLASTING);
+    ($this->askForVolunteer)('first');
+    expect($this->dialed)->toBe([CLAIM_V1, CLAIM_V2, CLAIM_V3]);
+
+    // Volunteer 1 answers and joins, so Twilio lists them in progress.
+    // Volunteers 2 and 3 have not rung out yet.
+    ($this->volunteerJoins)(0);
+    $this->inProgress = [(object) ['to' => CLAIM_V1_E164, 'from' => CLAIM_HELPLINE]];
+    expect(($this->claimed)())->toBe([]);
+
+    // The next caller rings volunteers 2 and 3 instead of going to voicemail.
+    ($this->askForVolunteer)('second');
+    expect($this->voicemail)->toBe([])
+        ->and(array_slice($this->dialed, 3))->toBe([CLAIM_V2, CLAIM_V3]);
+});
+
+test('a volunteer who picks up and declines leaves the blast claimed', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::BLASTING);
+    ($this->askForVolunteer)('first');
+
+    parse_str((string) parse_url($this->legAnswerUrls[0], PHP_URL_QUERY), $query);
+    $this->call('GET', '/helpline-answer-response.php', $query + [
+        'Digits' => '2',
+        'CallSid' => 'leg-0',
+        'Called' => CLAIM_V1,
+    ])->assertStatus(200);
+
+    expect(($this->claimed)())->toBe([CLAIM_V1, CLAIM_V2, CLAIM_V3]);
+});
+
+test('joining releases only the claims of the dial that rang the volunteer', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    ($this->askForVolunteer)('first');   // volunteer 1
+    ($this->askForVolunteer)('second');  // volunteer 2
+
+    ($this->volunteerJoins)(1);
+
+    expect(($this->claimed)())->toBe([CLAIM_V1]);
 });
 
 test('claims belong to their service body', function () {

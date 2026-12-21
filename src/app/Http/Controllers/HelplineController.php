@@ -555,7 +555,7 @@ class HelplineController extends Controller
             'method' => 'GET',
             'url'  => ($this->getWebhookUrl($request) . '/helpline-outdial-response.php?conference_name='
                 . $request->get('FriendlyName') . '&service_body_id='
-                . $serviceBodyCallHandling->service_body_id . $this->settings->getSessionLink()),
+                . $serviceBodyCallHandling->service_body_id . $this->settings->getSessionLink() . $dialIdParam),
             'statusCallback'       => $serviceBodyCallHandling->call_strategy == CycleAlgorithm::BLASTING
                 ? ($this->getWebhookUrl($request) . '/helpline-dialer.php?noop=1&service_body_id=' . $serviceBodyCallHandling->service_body_id
                     . $this->settings->getSessionLink() . $dialIdParam)

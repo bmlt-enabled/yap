@@ -33,7 +33,8 @@ Twilio lists a volunteer's call as in progress only once they answer. So that tw
 - Yap chooses one caller's volunteer at a time per service body, and claims the numbers it is about to dial.
 - A claim ends when the leg it was dialed on ends (completed, busy, no-answer, failed or canceled), or at the latest **Call Timeout** plus 30 seconds after the dial. Each leg ends only its own claim, so a volunteer two callers ended up ringing stays claimed until both legs end.
 - The second caller skips a claimed volunteer exactly as one already on a call, with the same fallbacks above.
-- With blasting, a second caller is left out of every number still ringing for the first. If all of them are, the second caller goes to voicemail.
+- Once a volunteer presses 1 and joins a caller, every claim of the dial that rang them ends. The volunteer who joined is on a call, which Twilio reports, and anyone else a blast rang is free for the next caller even if their phone is still ringing.
+- With blasting, a second caller is left out of every number still ringing for the first caller until someone answers that blast. If all of them are, the second caller goes to voicemail.
 
 Claims are kept per service body. A volunteer listed under two service bodies can still be rung by a caller of each at the same moment; once they answer either call, both service bodies skip them, because the in-progress check covers the whole Twilio account.
 
