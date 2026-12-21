@@ -121,10 +121,13 @@ class SimulatedCall
     {
         // Twilio completes a call whose TwiML hangs up or runs out. yap lists
         // in-progress calls to skip busy volunteers (#1738), so the store must
-        // not keep a call like that in progress.
+        // not keep a call like that in progress. Twilio also reports the end
+        // to the call's status callback, which frees yap's claim on the
+        // volunteer it dialed (#540).
         $this->status = TwilioCallStatus::COMPLETED;
         $this->simulator->markCallStatus($this->sid, $this->from, $this->to, $this->status);
         $this->simulator->log("☎ {$this->sid} ended");
+        $this->sendStatusCallback();
 
         return $this;
     }

@@ -1160,9 +1160,10 @@ test('call blasting dial', function ($method) {
                     $this->serviceBodyId
                 ))
                 ->and($options['url'])->hasQueryParam('ysk', '\w+')
-                ->and($options['statusCallback'])->toContain(
-                    "https://localhost/helpline-dialer.php?noop=1&ysk=",
-                )
+                ->and($options['statusCallback'])->toContain(sprintf(
+                    "https://localhost/helpline-dialer.php?noop=1&service_body_id=%s&ysk=",
+                    $this->serviceBodyId
+                ))
                 ->and($options['statusCallback'])->hasQueryParam('ysk', '\w+')
                 ->and($options['statusCallbackEvent'])->toBe(TwilioCallStatus::COMPLETED)
                 ->and($options['timeout'])->toBe(20)

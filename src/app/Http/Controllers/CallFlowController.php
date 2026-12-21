@@ -17,6 +17,7 @@ use App\Services\MeetingResultsService;
 use App\Services\ReadingService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
+use App\Services\VolunteerClaimService;
 use App\Services\VolunteerService;
 use App\Structures\CallRecord;
 use App\Structures\Coordinates;
@@ -39,6 +40,7 @@ class CallFlowController extends Controller
     protected GeocodingService $geocoding;
     protected ReadingService $reading;
     protected ConfigService $config;
+    protected VolunteerClaimService $claims;
 
     public function __construct(
         VolunteerService      $volunteers,
@@ -49,6 +51,7 @@ class CallFlowController extends Controller
         GeocodingService      $geocoding,
         ReadingService        $reading,
         ConfigService         $config,
+        VolunteerClaimService $claims,
     ) {
         $this->volunteers = $volunteers;
         $this->meetingResults = $meetingResults;
@@ -58,6 +61,7 @@ class CallFlowController extends Controller
         $this->geocoding = $geocoding;
         $this->reading = $reading;
         $this->config = $config;
+        $this->claims = $claims;
     }
 
     public function index(Request $request)
@@ -755,6 +759,12 @@ class CallFlowController extends Controller
                 $twiml->hangup();
             } else {
                 $this->call->insertCallEventRecord(EventId::VOLUNTEER_IN_CONFERENCE, (object)["to_number" => $request->get('Called')]);
+                // The caller has their volunteer: whoever else this dial rang is
+                // free for the next caller (#540).
+                $dialId = $request->get('dial_id');
+                if (is_string($dialId) && $dialId !== '' && $request->filled('service_body_id')) {
+                    $this->claims->dialAnswered($request->get('service_body_id'), $dialId);
+                }
                 $dial = $twiml->dial();
                 $dial->conference($request->get("conference_name"))
                     ->setStatusCallbackMethod("GET")
@@ -809,14 +819,14 @@ class CallFlowController extends Controller
             );
             Log::debug("Volunteer picked up or put to their voicemail, asking if they want to take the call, timing out after 15 seconds of no response.");
             if ($this->settings->has('volunteer_auto_answer') && $this->settings->get('volunteer_auto_answer')) {
-                $twiml->redirect("helpline-answer-response.php?Digits=1&conference_name=".$request->get('conference_name')."&service_body_id=" . $request->get('service_body_id') . $this->settings->getSessionLink())
+                $twiml->redirect("helpline-answer-response.php?Digits=1&conference_name=".$request->get('conference_name')."&service_body_id=" . $request->get('service_body_id') . $this->settings->getSessionLink() . $this->dialIdParam($request))
                 ->setMethod("GET");
             } else {
                 $gather = $twiml->gather()
                     ->setActionOnEmptyResult(true)
                     ->setNumDigits("1")
                     ->setTimeout("15")
-                    ->setAction("helpline-answer-response.php?conference_name=".$request->get('conference_name')."&service_body_id=" . $request->get('service_body_id') . $this->settings->getSessionLink())
+                    ->setAction("helpline-answer-response.php?conference_name=".$request->get('conference_name')."&service_body_id=" . $request->get('service_body_id') . $this->settings->getSessionLink() . $this->dialIdParam($request))
                     ->setMethod("GET");
                 $gather->say($this->settings->word('you_have_a_call_from_the_helpline'))
                     ->setVoice($this->settings->voice())
@@ -837,6 +847,14 @@ class CallFlowController extends Controller
         }
 
         return response($twiml)->header("Content-Type", "text/xml; charset=utf-8");
+    }
+
+    /** The dial a volunteer leg was claimed under (#540), passed on to the next step of the leg. */
+    private function dialIdParam(Request $request): string
+    {
+        $dialId = $request->get('dial_id');
+
+        return is_string($dialId) && $dialId !== '' ? '&dial_id=' . urlencode($dialId) : '';
     }
 
     /**

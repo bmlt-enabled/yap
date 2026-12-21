@@ -60,16 +60,15 @@ class GenderRoutingScenario extends BaseScenario
         $woman = self::VOLUNTEERS['Woman'][0];
 
         $verified = [];
-        $caller = null;
         foreach (self::STRATEGIES as $label => $strategy) {
             ScenarioSeeder::helpline($this->serviceBodyId($options), ['gender_routing' => 1, 'call_strategy' => $strategy], $volunteers);
 
-            [$caller, $dialed] = $this->choose($simulator, $options, '2');
+            $dialed = $this->choose($simulator, $options, '2');
             if (array_diff($dialed, [$woman]) !== []) {
                 throw new SimulationFailed("{$label}: pressing 2 for a woman dialed " . implode(', ', $dialed) . ", expected only {$woman}.");
             }
 
-            [$caller, $dialed] = $this->choose($simulator, $options, '3');
+            $dialed = $this->choose($simulator, $options, '3');
             $expected = match ($strategy) {
                 CycleAlgorithm::BLASTING => $everyone,
                 CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL, CycleAlgorithm::LINEAR_LOOP_FOREVER => [$everyone[0]],
@@ -89,16 +88,17 @@ class GenderRoutingScenario extends BaseScenario
 
             $verified[] = sprintf('%s: 2 → %s; 3 → %s', $label, $woman, implode(', ', $dialed));
         }
-        $caller?->hangUp();
 
         return $verified;
     }
 
     /**
      * Call, press 1 for the helpline and $digit at the gender prompt, and wait
-     * for the caller to be in the conference.
+     * for the caller to be in the conference. Then the caller hangs up and the
+     * volunteers yap dialed ring out, so the next call finds them free again
+     * (yap counts a volunteer it is still ringing as busy, #540).
      *
-     * @return array{0: SimulatedCall, 1: list<string>} the caller, and the numbers yap dialed
+     * @return list<string> the numbers yap dialed
      */
     private function choose(TwilioSimulator $simulator, ScenarioOptions $options, string $digit): array
     {
@@ -112,9 +112,15 @@ class GenderRoutingScenario extends BaseScenario
                 ->expectHeard('press three to speak to either')
                 ->press($digit),
         );
-        $dialed = array_map(fn (SimulatedCall $leg) => $leg->to, $this->volunteerLegs($simulator, $mark));
+        $legs = $this->volunteerLegs($simulator, $mark);
+        $dialed = array_map(fn (SimulatedCall $leg) => $leg->to, $legs);
         sort($dialed);
 
-        return [$caller, $dialed];
+        $caller->hangUp();
+        foreach ($legs as $leg) {
+            $leg->noAnswer();
+        }
+
+        return $dialed;
     }
 }

@@ -47,6 +47,21 @@ test('a configured number does not match a different phone', function (?string $
     'a reported client identity, not a number' => ['(555) 111-0000', 'client:volunteer'],
 ]);
 
+test('isAnyOf matches a claimed number however each side is written', function (string $configured, string $claimed) {
+    expect(PhoneNumbers::isAnyOf($configured, [$claimed => []]))->toBeTrue();
+})->with([
+    ['+1 555 111 0000', '555-111-0000'],
+    ['555-111-0000', '+1 555 111 0000'],
+    ['+1 555 111 0000', '001 555 111 0000'],
+    ['001 555 111 0000', '+1 555 111 0000'],
+    ['(555) 111-0000', '555.111.0000'],
+]);
+
+test('isAnyOf does not match different claimed numbers', function () {
+    expect(PhoneNumbers::isAnyOf('+1 555 111 0000', ['555-111-0001' => []]))->toBeFalse()
+        ->and(PhoneNumbers::isAnyOf('+44 555 111 0000', ['+1 555 111 0000' => []]))->toBeFalse();
+});
+
 test('isAnyOf finds a configured number among the numbers on calls', function () {
     $busy = ['+12125551212' => ['+15551110001'], '+15551110001' => ['+12125551212']];
 

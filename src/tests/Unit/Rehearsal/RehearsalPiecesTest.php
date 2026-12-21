@@ -379,7 +379,7 @@ describe('RehearsalRegistry', function () {
                 expect($all)->toHaveKey($scenario);
             }
         }
-        expect(RehearsalRegistry::ROWS)->toHaveCount(17) // the install, section 2's fourteen, the admin UI, and concurrent callers last
+        expect(RehearsalRegistry::ROWS)->toHaveCount(18) // the install, section 2's fourteen, the admin UI, then concurrent and simultaneous callers last
             ->and(array_key_first(RehearsalRegistry::ROWS))->toBe('install');
     });
 

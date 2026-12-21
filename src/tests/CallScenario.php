@@ -142,6 +142,7 @@ class CallScenario extends TwilioCallTestBuilder
             [
                 'CallSid' => $leg['sid'],
                 'Called' => $leg['to'],
+                'To' => $leg['to'],
             ],
         );
         $this->lastResponse->assertStatus(200);
@@ -156,6 +157,7 @@ class CallScenario extends TwilioCallTestBuilder
                 [
                     'CallSid' => $leg['sid'],
                     'Called' => $leg['to'],
+                    'To' => $leg['to'],
                     'Digits' => $digits,
                 ],
             );
@@ -168,6 +170,7 @@ class CallScenario extends TwilioCallTestBuilder
                 [
                     'CallSid' => $leg['sid'],
                     'Called' => $leg['to'],
+                    'To' => $leg['to'],
                     'Digits' => $digits,
                 ],
             );
@@ -191,6 +194,7 @@ class CallScenario extends TwilioCallTestBuilder
             [
                 'CallSid' => $leg['sid'],
                 'Called' => $leg['to'],
+                'To' => $leg['to'],
             ],
         );
         $this->lastResponse->assertStatus(200);
@@ -218,6 +222,7 @@ class CallScenario extends TwilioCallTestBuilder
             [
                 'CallSid' => $leg['sid'],
                 'Called' => $leg['to'],
+                'To' => $leg['to'],
                 'CallStatus' => $status,
             ],
         );
@@ -234,6 +239,7 @@ class CallScenario extends TwilioCallTestBuilder
             [
                 'CallSid' => $leg['sid'],
                 'Called' => $leg['to'],
+                'To' => $leg['to'],
                 'CallStatus' => $status,
                 'FriendlyName' => $this->conferenceName,
             ],
