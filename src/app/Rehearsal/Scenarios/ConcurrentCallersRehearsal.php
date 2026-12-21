@@ -35,25 +35,25 @@ use App\Rehearsal\Transcript;
 class ConcurrentCallersRehearsal extends BaseRehearsalScenario
 {
     /** The word each party says, to tell who hears whom. */
-    private const WORDS = [
+    protected const WORDS = [
         'caller' => 'pineapple',
         'secondCaller' => 'blueberry',
         'volunteerMale' => 'lighthouse',
         'volunteerFemale' => 'snowflake',
     ];
 
-    private const CALLERS = ['caller' => 'first caller', 'secondCaller' => 'second caller'];
+    protected const CALLERS = ['caller' => 'first caller', 'secondCaller' => 'second caller'];
 
-    private const VOLUNTEERS = ['volunteerMale' => 'volunteer 1', 'volunteerFemale' => 'volunteer 2'];
+    protected const VOLUNTEERS = ['volunteerMale' => 'volunteer 1', 'volunteerFemale' => 'volunteer 2'];
 
     /** Seconds for a volunteer to answer once a caller pressed 1. */
-    private const ANSWER_TIMEOUT = 90;
+    protected const ANSWER_TIMEOUT = 90;
 
     /** Seconds for a word to be heard across a conference. */
-    private const HEAR_TIMEOUT = 45;
+    protected const HEAR_TIMEOUT = 45;
 
     /** Seconds to keep listening once each side heard its partner, for the other pair's word. */
-    private const CROSSTALK_SECONDS = 10;
+    protected const CROSSTALK_SECONDS = 10;
 
     public function name(): string
     {
@@ -74,10 +74,7 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
 
     public function run(Rehearsal $rehearsal, Outcome $outcome): void
     {
-        $this->seed($rehearsal, ['call_strategy' => CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL], $this->bothVolunteers($rehearsal));
-        $rehearsal->pointRobot('volunteerMale', 'one-line');
-        $rehearsal->pointRobot('volunteerFemale', 'one-line');
-        $rehearsal->pointHelpline(['override_service_body_id' => $rehearsal->config->serviceBodyId] + $rehearsal->config->locationOverrides());
+        $this->setUpLines($rehearsal);
 
         /** @var array<string, LiveCall> $callers */
         $callers = [];
@@ -105,32 +102,51 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         $pairs = $this->whoHearsWhom($rehearsal, $callers, $legs);
         $outcome->check(sprintf(
             'connected in two pairs that heard only each other: the first caller and %s, the second caller and %s',
-            self::VOLUNTEERS[$pairs['caller']],
-            self::VOLUNTEERS[$pairs['secondCaller']],
+            static::VOLUNTEERS[$pairs['caller']],
+            static::VOLUNTEERS[$pairs['secondCaller']],
         ));
 
         $this->expectSeparateConferences($rehearsal, $outcome, $pairs);
         $this->endOneThenTheOther($rehearsal, $outcome, $callers, $legs, $pairs);
 
+        $this->finish($rehearsal, $outcome, $callers);
+    }
+
+    /**
+     * Track both callers' helpline legs and clean up.
+     *
+     * @param array<string, LiveCall> $callers
+     */
+    protected function finish(Rehearsal $rehearsal, Outcome $outcome, array $callers): void
+    {
         foreach ($callers as $role => $call) {
-            $this->track($rehearsal, $outcome, $call, 'helpline leg (' . self::CALLERS[$role] . ')');
+            $this->track($rehearsal, $outcome, $call, 'helpline leg (' . static::CALLERS[$role] . ')');
         }
         $rehearsal->cleanUp();
     }
 
-    /** A caller rang the helpline and heard the menu. */
-    private function reachMenu(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call): LiveCall
+    /** Linear order, both volunteers on shift, each a one-line phone. */
+    protected function setUpLines(Rehearsal $rehearsal): void
     {
-        $outcome->evidence(self::CALLERS[$call->party] . ' call', $call->sid);
-        $call->waitHeard(self::MENU);
+        $this->seed($rehearsal, ['call_strategy' => CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL], $this->bothVolunteers($rehearsal));
+        $rehearsal->pointRobot('volunteerMale', 'one-line');
+        $rehearsal->pointRobot('volunteerFemale', 'one-line');
+        $rehearsal->pointHelpline(['override_service_body_id' => $rehearsal->config->serviceBodyId] + $rehearsal->config->locationOverrides());
+    }
+
+    /** A caller rang the helpline and heard the menu. */
+    protected function reachMenu(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call): LiveCall
+    {
+        $outcome->evidence(static::CALLERS[$call->party] . ' call', $call->sid);
+        $call->waitHeard(static::MENU);
 
         return $call;
     }
 
     /** The call $volunteer answered after $after (the robot said listen, not busy). */
-    private function waitForAnswer(Rehearsal $rehearsal, string $volunteer, int $after): RobotEvent
+    protected function waitForAnswer(Rehearsal $rehearsal, string $volunteer, int $after): RobotEvent
     {
-        return $rehearsal->waitFor(self::VOLUNTEERS[$volunteer] . ' to answer a call', self::ANSWER_TIMEOUT, function () use ($rehearsal, $volunteer, $after) {
+        return $rehearsal->waitFor(static::VOLUNTEERS[$volunteer] . ' to answer a call', static::ANSWER_TIMEOUT, function () use ($rehearsal, $volunteer, $after) {
             $rehearsal->refresh();
             foreach ($rehearsal->robotCalls($volunteer, $after) as $call) {
                 if ($call->behaviour === 'listen') {
@@ -143,12 +159,12 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
     }
 
     /** The volunteer leg came from the helpline: hear the prompt and press 1 to join. */
-    private function accept(Rehearsal $rehearsal, Outcome $outcome, RobotEvent $call): LiveCall
+    protected function accept(Rehearsal $rehearsal, Outcome $outcome, RobotEvent $call): LiveCall
     {
         $this->expectCalledFromHelpline($rehearsal, $call);
         $leg = $rehearsal->robotLeg($call);
-        $outcome->evidence(self::VOLUNTEERS[$call->party] . ' leg', $call->callSid);
-        $leg->waitHeard(self::VOLUNTEER_PROMPT);
+        $outcome->evidence(static::VOLUNTEERS[$call->party] . ' leg', $call->callSid);
+        $leg->waitHeard(static::VOLUNTEER_PROMPT);
         $leg->press('1');
 
         return $leg;
@@ -182,21 +198,21 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
      * @param array<string, LiveCall> $legs
      * @return array{caller: string, secondCaller: string}
      */
-    private function whoHearsWhom(Rehearsal $rehearsal, array $callers, array $legs): array
+    protected function whoHearsWhom(Rehearsal $rehearsal, array $callers, array $legs): array
     {
         $after = [];
         foreach ($legs as $role => $leg) {
             $after[$role] = $leg->mark();
         }
         foreach ($callers as $role => $call) {
-            $call->say(sprintf('This is the rehearsal %s. %s.', self::CALLERS[$role], ucfirst(self::WORDS[$role])), 3);
+            $call->say(sprintf('This is the rehearsal %s. %s.', static::CALLERS[$role], ucfirst(static::WORDS[$role])), 3);
         }
 
-        $heardBy = $rehearsal->waitFor('each volunteer to hear one of the callers', self::HEAR_TIMEOUT, function () use ($rehearsal, $legs, $after) {
+        $heardBy = $rehearsal->waitFor('each volunteer to hear one of the callers', static::HEAR_TIMEOUT, function () use ($rehearsal, $legs, $after) {
             $rehearsal->refresh();
             $heardBy = [];
             foreach ($legs as $volunteer => $leg) {
-                $heard = array_keys(array_filter(self::CALLERS, fn ($label, $caller) => Transcript::contains($leg->heard($after[$volunteer]), self::WORDS[$caller]), ARRAY_FILTER_USE_BOTH));
+                $heard = array_keys(array_filter(static::CALLERS, fn ($label, $caller) => Transcript::contains($leg->heard($after[$volunteer]), static::WORDS[$caller]), ARRAY_FILTER_USE_BOTH));
                 if ($heard === []) {
                     return null;
                 }
@@ -207,16 +223,16 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         }, fn () => $this->transcripts($legs, $after));
 
         // Keep listening: the other pair's word may come a moment later.
-        $rehearsal->linger(self::CROSSTALK_SECONDS);
+        $rehearsal->linger(static::CROSSTALK_SECONDS);
         foreach ($legs as $volunteer => $leg) {
-            $heard = array_keys(array_filter(self::CALLERS, fn ($label, $caller) => Transcript::contains($leg->heard($after[$volunteer]), self::WORDS[$caller]), ARRAY_FILTER_USE_BOTH));
+            $heard = array_keys(array_filter(static::CALLERS, fn ($label, $caller) => Transcript::contains($leg->heard($after[$volunteer]), static::WORDS[$caller]), ARRAY_FILTER_USE_BOTH));
             if (count($heard) > 1) {
-                throw new RehearsalFailed(sprintf('%s heard both callers: the two calls are on one line. They heard: %s', ucfirst(self::VOLUNTEERS[$volunteer]), Transcript::tail($leg->heard($after[$volunteer]))));
+                throw new RehearsalFailed(sprintf('%s heard both callers: the two calls are on one line. They heard: %s', ucfirst(static::VOLUNTEERS[$volunteer]), Transcript::tail($leg->heard($after[$volunteer]))));
             }
             $heardBy[$volunteer] = $heard;
         }
         if ($heardBy['volunteerMale'] === $heardBy['volunteerFemale']) {
-            throw new RehearsalFailed(sprintf('Both volunteers heard the %s, and neither heard the %s.', self::CALLERS[$heardBy['volunteerMale'][0]], self::CALLERS[$heardBy['volunteerMale'][0] === 'caller' ? 'secondCaller' : 'caller']));
+            throw new RehearsalFailed(sprintf('Both volunteers heard the %s, and neither heard the %s.', static::CALLERS[$heardBy['volunteerMale'][0]], static::CALLERS[$heardBy['volunteerMale'][0] === 'caller' ? 'secondCaller' : 'caller']));
         }
         $pairs = [];
         foreach ($heardBy as $volunteer => [$caller]) {
@@ -229,14 +245,14 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
             $after[$role] = $call->mark();
         }
         foreach ($legs as $role => $leg) {
-            $leg->say(sprintf('This is the rehearsal %s. %s.', self::VOLUNTEERS[$role], ucfirst(self::WORDS[$role])), 3);
+            $leg->say(sprintf('This is the rehearsal %s. %s.', static::VOLUNTEERS[$role], ucfirst(static::WORDS[$role])), 3);
         }
         foreach ($callers as $role => $call) {
-            $call->waitHeard(self::WORDS[$pairs[$role]], self::HEAR_TIMEOUT, $after[$role]);
+            $call->waitHeard(static::WORDS[$pairs[$role]], static::HEAR_TIMEOUT, $after[$role]);
         }
-        $rehearsal->linger(self::CROSSTALK_SECONDS);
+        $rehearsal->linger(static::CROSSTALK_SECONDS);
         foreach ($callers as $role => $call) {
-            $call->expectNotHeard(self::WORDS[self::other($pairs[$role])], $after[$role]);
+            $call->expectNotHeard(static::WORDS[static::other($pairs[$role])], $after[$role]);
         }
 
         return $pairs;
@@ -248,7 +264,7 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
      *
      * @param array{caller: string, secondCaller: string} $pairs
      */
-    private function expectSeparateConferences(Rehearsal $rehearsal, Outcome $outcome, array $pairs): void
+    protected function expectSeparateConferences(Rehearsal $rehearsal, Outcome $outcome, array $pairs): void
     {
         $config = $rehearsal->config;
         $conferences = [];
@@ -261,10 +277,10 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         foreach ($pairs as $caller => $volunteer) {
             $in = array_keys(array_filter($conferences, fn (array $c) => $has($c['calls'], 'from', $config->$caller)));
             if (count($in) !== 1) {
-                throw new RehearsalFailed(sprintf('The %s\'s call is in %d live conferences, not one: %s', self::CALLERS[$caller], count($in), $this->describe($rehearsal, $conferences)));
+                throw new RehearsalFailed(sprintf('The %s\'s call is in %d live conferences, not one: %s', static::CALLERS[$caller], count($in), $this->describe($rehearsal, $conferences)));
             }
             if (!$has($conferences[$in[0]]['calls'], 'to', $config->$volunteer)) {
-                throw new RehearsalFailed(sprintf('%s is not in the %s\'s conference: %s', ucfirst(self::VOLUNTEERS[$volunteer]), self::CALLERS[$caller], $this->describe($rehearsal, $conferences)));
+                throw new RehearsalFailed(sprintf('%s is not in the %s\'s conference: %s', ucfirst(static::VOLUNTEERS[$volunteer]), static::CALLERS[$caller], $this->describe($rehearsal, $conferences)));
             }
             $found[$caller] = $in[0];
         }
@@ -274,9 +290,9 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         $outcome->check(sprintf(
             'two conferences: %s (the first caller and %s) and %s (the second caller and %s)',
             $conferences[$found['caller']]['name'],
-            self::VOLUNTEERS[$pairs['caller']],
+            static::VOLUNTEERS[$pairs['caller']],
             $conferences[$found['secondCaller']]['name'],
-            self::VOLUNTEERS[$pairs['secondCaller']],
+            static::VOLUNTEERS[$pairs['secondCaller']],
         ));
         $outcome->evidence('first caller\'s conference', $found['caller']);
         $outcome->evidence('second caller\'s conference', $found['secondCaller']);
@@ -291,30 +307,30 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
      * @param array<string, LiveCall> $legs
      * @param array{caller: string, secondCaller: string} $pairs
      */
-    private function endOneThenTheOther(Rehearsal $rehearsal, Outcome $outcome, array $callers, array $legs, array $pairs): void
+    protected function endOneThenTheOther(Rehearsal $rehearsal, Outcome $outcome, array $callers, array $legs, array $pairs): void
     {
         $callers['caller']->hangUp();
-        $legs[$pairs['caller']]->waitOver(30, 'yap to hang up on ' . self::VOLUNTEERS[$pairs['caller']] . ' after the first caller left');
+        $legs[$pairs['caller']]->waitOver(30, 'yap to hang up on ' . static::VOLUNTEERS[$pairs['caller']] . ' after the first caller left');
         foreach ([$callers['secondCaller'], $legs[$pairs['secondCaller']]] as $still) {
             if ($still->info()->isOver()) {
                 throw new RehearsalFailed("The first caller hanging up also ended the {$still->party}'s call ({$still->sid}).");
             }
         }
         $after = $callers['secondCaller']->mark();
-        $legs[$pairs['secondCaller']]->say('Still here. ' . ucfirst(self::WORDS[$pairs['secondCaller']]) . '.', 2);
-        $callers['secondCaller']->waitHeard(self::WORDS[$pairs['secondCaller']], self::HEAR_TIMEOUT, $after);
+        $legs[$pairs['secondCaller']]->say('Still here. ' . ucfirst(static::WORDS[$pairs['secondCaller']]) . '.', 2);
+        $callers['secondCaller']->waitHeard(static::WORDS[$pairs['secondCaller']], static::HEAR_TIMEOUT, $after);
         $outcome->check(sprintf(
             'the first caller hung up → yap ended %s\'s leg only; the second caller still heard %s',
-            self::VOLUNTEERS[$pairs['caller']],
-            self::VOLUNTEERS[$pairs['secondCaller']],
+            static::VOLUNTEERS[$pairs['caller']],
+            static::VOLUNTEERS[$pairs['secondCaller']],
         ));
 
         $callers['secondCaller']->hangUp();
-        $legs[$pairs['secondCaller']]->waitOver(30, 'yap to hang up on ' . self::VOLUNTEERS[$pairs['secondCaller']] . ' after the second caller left');
-        $outcome->check('the second caller hung up → yap ended ' . self::VOLUNTEERS[$pairs['secondCaller']] . '\'s leg');
+        $legs[$pairs['secondCaller']]->waitOver(30, 'yap to hang up on ' . static::VOLUNTEERS[$pairs['secondCaller']] . ' after the second caller left');
+        $outcome->check('the second caller hung up → yap ended ' . static::VOLUNTEERS[$pairs['secondCaller']] . '\'s leg');
     }
 
-    private static function other(string $volunteer): string
+    protected static function other(string $volunteer): string
     {
         return $volunteer === 'volunteerMale' ? 'volunteerFemale' : 'volunteerMale';
     }
@@ -323,16 +339,16 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
      * @param array<string, LiveCall> $legs
      * @param array<string, int> $after
      */
-    private function transcripts(array $legs, array $after): string
+    protected function transcripts(array $legs, array $after): string
     {
         return implode("\n", array_map(
-            fn (string $role) => sprintf('%s heard: %s', ucfirst(self::VOLUNTEERS[$role]), Transcript::tail($legs[$role]->heard($after[$role]))),
+            fn (string $role) => sprintf('%s heard: %s', ucfirst(static::VOLUNTEERS[$role]), Transcript::tail($legs[$role]->heard($after[$role]))),
             array_keys($legs),
         ));
     }
 
     /** @param array<string, array{name: string, calls: list<CallInfo>}> $conferences */
-    private function describe(Rehearsal $rehearsal, array $conferences): string
+    protected function describe(Rehearsal $rehearsal, array $conferences): string
     {
         if ($conferences === []) {
             return 'none is live.';
