@@ -103,7 +103,7 @@ class PhoneNumbers
     }
 
     /** The number, up to the first character that is not a digit or its punctuation. */
-    private static function withoutExtension(string $number): string
+    public static function withoutExtension(string $number): string
     {
         preg_match('/^[\s+\d().\-\/]*/', trim($number), $match);
 

@@ -332,7 +332,37 @@ test('if the lock cannot be taken the volunteer is still dialed', function () {
 
     ($this->askForVolunteer)('first');
 
-    expect($this->dialed)->toBe([CLAIM_V1]);
+    // Without the lock nothing is claimed, so no unlocked write can undo another's.
+    expect($this->dialed)->toBe([CLAIM_V1])
+        ->and(($this->claimed)())->toBe([]);
+});
+
+test('if the lock cannot be taken a leg end leaves the claims as they are', function () {
+    Sleep::fake(syncWithCarbon: true);
+    $claims = app(VolunteerClaimService::class);
+    $claims->claim($this->serviceBodyId, [CLAIM_V1, CLAIM_V2], 20, 'dial');
+    Cache::lock(VolunteerClaimService::lockKey($this->serviceBodyId), 60)->acquire();
+
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE], 'dial');
+    $claims->release($this->serviceBodyId, [CLAIM_V2], 'dial');
+    $claims->dialAnswered($this->serviceBodyId, 'dial');
+
+    expect(($this->claimed)())->toBe([CLAIM_V1, CLAIM_V2]);
+});
+
+test('a volunteer whose number has an extension is skipped while claimed', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    ConfigData::updateVolunteers($this->serviceBodyId, [
+        claimVolunteer('One', CLAIM_V1 . ' x12'),
+        claimVolunteer('Two', CLAIM_V2),
+    ]);
+
+    ($this->askForVolunteer)('first');
+    ($this->askForVolunteer)('second');
+
+    expect($this->dialed)->toHaveCount(2)
+        ->and($this->dialed[1])->toBe(CLAIM_V2)
+        ->and(($this->claimed)())->toBe([CLAIM_V1, CLAIM_V2]);
 });
 
 test('if the cache cannot hold claims calls route as before', function () {
@@ -408,13 +438,17 @@ test('claims and the lock live in the session block store, shared between web se
     // Another web server is choosing for this service body right now: this
     // one waits for it (and then, as it never lets go, goes ahead).
     Sleep::fake(syncWithCarbon: true);
-    Cache::store('shared')->lock(VolunteerClaimService::lockKey($this->serviceBodyId), 60)->acquire();
+    $lock = Cache::store('shared')->lock(VolunteerClaimService::lockKey($this->serviceBodyId), 60);
+    $lock->acquire();
     $before = now()->getTimestamp();
 
     ($this->askForVolunteer)('first');
+    expect(now()->getTimestamp() - $before)->toBeGreaterThan(0);
 
-    expect(now()->getTimestamp() - $before)->toBeGreaterThan(0)
-        ->and(Cache::store('shared')->get(VolunteerClaimService::claimsKey($this->serviceBodyId)))->toHaveCount(1)
+    $lock->release();
+    ($this->askForVolunteer)('second');
+
+    expect(Cache::store('shared')->get(VolunteerClaimService::claimsKey($this->serviceBodyId)))->toHaveCount(1)
         ->and(Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId)))->toBeNull();
 });
 

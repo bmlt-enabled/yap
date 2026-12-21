@@ -38,7 +38,7 @@ Twilio lists a volunteer's call as in progress only once they answer. So that tw
 
 Claims are kept per service body. A volunteer listed under two service bodies can still be rung by a caller of each at the same moment; once they answer either call, both service bodies skip them, because the in-progress check covers the whole Twilio account.
 
-Claims and their lock are kept in the same cache store as the call-session locks, `SESSION_BLOCK_STORE` (Laravel's default cache store, `file`, when it is unset). With several web servers that store must be shared, for example `SESSION_BLOCK_STORE=redis`, or two servers can each ring the same volunteer (see [Setup](../general/01-setup.md)). If the store can't be used, Yap logs a warning and dials as before.
+Claims and their lock are kept in the same cache store as the call-session locks, `SESSION_BLOCK_STORE` (Laravel's default cache store, `file`, when it is unset). With several web servers that store must be shared, for example `SESSION_BLOCK_STORE=redis`, or two servers can each ring the same volunteer (see [Setup](../general/01-setup.md)). If the store or its lock can't be used, Yap logs a warning and dials as before, without claiming or freeing anyone; claims it already holds expire on their own.
 
 ## Call timeout
 

@@ -38,6 +38,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Everything here fails open: if the cache cannot lock or hold claims, calls
  * are routed as they were before, because routing must never stop a call.
+ * Without the lock yap neither claims nor releases, so two webhooks never
+ * write the claim list at once; claims already held expire on their own.
  */
 class VolunteerClaimService
 {
@@ -62,10 +64,10 @@ class VolunteerClaimService
     /**
      * Run $choose holding this service body's lock, so that no other call
      * chooses a volunteer for it at the same time. If the lock cannot be taken,
-     * $choose runs anyway.
+     * $choose runs anyway, told so by its argument: it must then not claim.
      *
      * @template T
-     * @param callable(): T $choose
+     * @param callable(bool $locked): T $choose
      * @return T
      */
     public function whileChoosing(int|string $serviceBodyId, callable $choose): mixed
@@ -80,7 +82,7 @@ class VolunteerClaimService
         }
 
         try {
-            return $choose();
+            return $choose($lock !== null);
         } finally {
             try {
                 $lock?->release();
@@ -101,7 +103,12 @@ class VolunteerClaimService
     {
         $numbers = [];
         foreach ($this->read($serviceBodyId) as $claim) {
-            $numbers[$claim['number']] = [];
+            // Matched as the busy list is, by the number alone: PhoneNumbers::same()
+            // reads these keys as E.164, where an extension's digits would not match.
+            $number = PhoneNumbers::withoutExtension($claim['number']);
+            if ($number !== '') {
+                $numbers[$number] = [];
+            }
         }
 
         return $numbers;
@@ -117,6 +124,7 @@ class VolunteerClaimService
      * Claim $numbers for $seconds plus the grace period, as dial $dialId. A
      * number claimed twice (every volunteer was busy and the strategy dials
      * anyway) holds two claims, and each leg's final status releases its own.
+     * Call it only holding the lock (whileChoosing() with $locked true).
      *
      * @param list<string> $numbers
      */
@@ -151,7 +159,7 @@ class VolunteerClaimService
             return;
         }
 
-        $this->whileChoosing($serviceBodyId, function () use ($serviceBodyId, $numbers, $dialId) {
+        $this->whileLocked($serviceBodyId, 'release unused claims', function () use ($serviceBodyId, $numbers, $dialId) {
             foreach ($numbers as $number) {
                 $this->releaseCalled($serviceBodyId, $number, [], $dialId, exact: true);
             }
@@ -167,7 +175,7 @@ class VolunteerClaimService
      */
     public function dialAnswered(int|string $serviceBodyId, string $dialId): void
     {
-        $this->whileChoosing($serviceBodyId, function () use ($serviceBodyId, $dialId) {
+        $this->whileLocked($serviceBodyId, "release answered dial {$dialId}", function () use ($serviceBodyId, $dialId) {
             try {
                 $claims = $this->read($serviceBodyId);
                 $left = array_values(array_filter($claims, fn (array $claim) => $claim['dial'] !== $dialId));
@@ -198,7 +206,23 @@ class VolunteerClaimService
             return;
         }
 
-        $this->whileChoosing($serviceBodyId, fn () => $this->releaseCalled($serviceBodyId, $called, $homes, $dialId));
+        $this->whileLocked($serviceBodyId, "release the claim on {$called}", fn () => $this->releaseCalled($serviceBodyId, $called, $homes, $dialId));
+    }
+
+    /**
+     * Run $change, which writes the claim list, only holding the lock: an
+     * unlocked write could undo another webhook's. Without the lock the
+     * claims are left as they are, and expire on their own.
+     */
+    private function whileLocked(int|string $serviceBodyId, string $what, callable $change): void
+    {
+        $this->whileChoosing($serviceBodyId, function (bool $locked) use ($serviceBodyId, $what, $change) {
+            if (!$locked) {
+                Log::warning("Did not {$what} for service body {$serviceBodyId} without the lock; claims expire on their own.");
+                return;
+            }
+            $change();
+        });
     }
 
     /**

@@ -536,8 +536,12 @@ class HelplineController extends Controller
             }
         );
         $dialId = $claim ? VolunteerClaimService::newDialId() : null;
-        $volunteer = !$claim ? $choose() : $this->claims->whileChoosing($serviceBodyId, function () use ($choose, $serviceBodyId, $serviceBodyCallHandling, $dialId) {
+        $volunteer = !$claim ? $choose() : $this->claims->whileChoosing($serviceBodyId, function (bool $locked) use ($choose, $serviceBodyId, $serviceBodyCallHandling, $dialId) {
             $volunteer = $choose();
+            if (!$locked) {
+                // Fail open: dial as before #540, without claiming.
+                return $volunteer;
+            }
             $this->claims->claim(
                 $serviceBodyId,
                 VolunteerClaimService::numbersToDial($volunteer),
