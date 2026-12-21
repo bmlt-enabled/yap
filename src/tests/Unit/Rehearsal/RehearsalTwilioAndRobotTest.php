@@ -67,6 +67,9 @@ describe('TwilioTelephony', function () {
 
         expect($live)->toBe(['CFours' => '1006_2_2'])
             ->and($http->requests[0]['params'])->toMatchArray(['Status' => 'in-progress'])
+            // A same-day conference must not be filtered out by the query
+            // (the SDK's dateCreatedAfter means "after that whole day").
+            ->and(array_keys($http->requests[0]['params']))->not->toContain('DateCreated>')
             ->and($http->requests[1]['url'])->toEndWith('/Conferences/CFlive/Participants.json');
     });
 

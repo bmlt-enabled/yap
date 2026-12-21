@@ -199,9 +199,12 @@ class TwilioTelephony implements Telephony
     {
         $ours = fn (string $number) => in_array(ltrim($number, '+'), array_map(fn ($n) => ltrim($n, '+'), $numbers), true);
         $conferences = [];
+        // No date filter on the query: the SDK sends dateCreatedAfter as
+        // DateCreated> (strictly after that day), which leaves out every
+        // conference started today. Few conferences are live at once, so
+        // read them all and drop the older ones below.
         foreach ($this->client->conferences->read([
             'status' => 'in-progress',
-            'dateCreatedAfter' => (new DateTimeImmutable('@' . $since->getTimestamp()))->format('Y-m-d'),
         ], self::PAGE) as $conference) {
             $created = $conference->dateCreated instanceof \DateTime ? $conference->dateCreated->getTimestamp() : PHP_INT_MAX;
             if ($created < $since->getTimestamp()) {
