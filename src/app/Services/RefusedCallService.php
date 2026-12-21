@@ -33,6 +33,9 @@ class RefusedCallService
     {
         try {
             DB::transaction(function () use ($number, $e) {
+                // Expired ones are over: their numbers aren't kept.
+                $this->rows()->where('timestamp', '<', self::oldest())->delete();
+
                 $code = (int) $e->getCode();
                 $same = null;
                 foreach ($this->rows()->lockForUpdate()->get() as $alert) {
@@ -45,10 +48,7 @@ class RefusedCallService
                     }
                 }
 
-                $count = 1;
-                if ($same !== null && $same->timestamp >= self::oldest()) {
-                    $count += self::payload($same)['count'];
-                }
+                $count = $same === null ? 1 : self::payload($same)['count'] + 1;
                 $alert = $same ?? new Alert();
                 $alert->alert_id = AlertId::TWILIO_CALL_REFUSED;
                 $alert->timestamp = Carbon::now('UTC')->format('Y-m-d H:i:s');
@@ -113,7 +113,7 @@ class RefusedCallService
 
         $lines = $alerts->take(self::NAMED)->map(function (Alert $alert) {
             $refusal = self::payload($alert);
-            $error = self::withoutNumbers($refusal['message']);
+            $error = self::withoutNumbers($refusal['message'], $refusal['number']);
 
             return sprintf(
                 'Twilio refused calls to volunteer %s: %s (%s, last %s UTC).',
@@ -138,9 +138,18 @@ class RefusedCallService
         return strlen($digits) > 4 ? 'number ending in ' . substr($digits, -4) : 'number';
     }
 
-    private static function withoutNumbers(string $message): string
+    /**
+     * $message without $number as it was dialed, however it was typed, nor
+     * anything else that could be a phone number: seven digits or more with
+     * no letter between them.
+     */
+    private static function withoutNumbers(string $message, string $number): string
     {
-        return rtrim((string) preg_replace('/\+?\(?\d[\d\s().-]{5,}\d/', '[number]', $message), '. ');
+        if ($number !== '') {
+            $message = str_replace($number, '[number]', $message);
+        }
+
+        return rtrim((string) preg_replace('/[+(]*\p{Nd}(?:[^\p{L}\p{N}]{0,5}\p{Nd}){6,}/u', '[number]', $message), '. ');
     }
 
     private static function oldest(): string

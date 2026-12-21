@@ -306,12 +306,31 @@ test('System Health never shows a volunteer number in full: it answers without a
     expect($digits)->not->toContain('7700900')->not->toContain('5551111');
 });
 
+test('System Health hides the refused number however it was typed', function (string $typed) {
+    app(RefusedCallService::class)->refused($typed, new RestException("[HTTP 400] Unable to create record: The 'To' number {$typed} is not a valid phone number.", 21211, 400));
+    // Twilio may also quote it in another format than the one dialed.
+    app(RefusedCallService::class)->refused(REFUSED_V2, new RestException("[HTTP 400] The 'To' number {$typed} is not a valid phone number.", 21211, 400));
+
+    $summary = refusedCheck(systemHealth())['message'];
+    expect($summary)->not->toContain($typed)
+        ->toContain("Unable to create record: The 'To' number [number] is not a valid phone number (once")
+        ->toContain("[HTTP 400] The 'To' number [number] is not a valid phone number (once")
+        ->and(preg_replace('/\D/', '', $summary))->not->toContain('555111');
+})->with([
+    'slashes' => '555/111/1271',
+    'non-breaking spaces' => "555\u{A0}111\u{A0}1271",
+    'non-breaking hyphens' => "555\u{2011}111\u{2011}1271",
+    'spaced dashes' => '(555) - 111 - 1271',
+    'E.164' => '+15551111271',
+]);
+
 test('System Health is quiet without refusals, or once the last one is 30 days old', function () {
     app(RefusedCallService::class)->refused(REFUSED_V1, refusal());
+    app(RefusedCallService::class)->refused(REFUSED_V2, refusal());
     Carbon::setTestNow(Carbon::now()->addDays(31));
     expect(refusedCheck(systemHealth()))->toBeNull();
 
-    // It happens again: a new count, not the old one carried on.
+    // It happens again: a new count, and other expired alerts are deleted.
     app(RefusedCallService::class)->refused(REFUSED_V1, refusal());
     expect(refusedAlerts())->toHaveCount(1)
         ->and(refusedAlerts()[0]['count'])->toBe(1);
