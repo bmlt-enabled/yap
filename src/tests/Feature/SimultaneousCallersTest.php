@@ -390,6 +390,20 @@ test('if the cache cannot hold claims calls route as before', function () {
     expect($this->dialed)->toBe([CLAIM_V1, CLAIM_V1]);
 });
 
+test('a volunteer listed twice in different formats is skipped while claimed under either', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    ConfigData::updateVolunteers($this->serviceBodyId, [
+        claimVolunteer('One', CLAIM_V1),
+        claimVolunteer('One again', '+1 555 111 5401'),
+        claimVolunteer('Two', CLAIM_V2),
+    ]);
+
+    ($this->askForVolunteer)('first');
+    ($this->askForVolunteer)('second');
+
+    expect($this->dialed)->toBe([CLAIM_V1, CLAIM_V2]);
+});
+
 test('a volunteer chosen for a caller who already hung up is not left claimed', function () {
     ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
     $this->participants = 0;

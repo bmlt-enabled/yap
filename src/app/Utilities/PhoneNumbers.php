@@ -89,12 +89,19 @@ class PhoneNumbers
      * number mapped to the numbers at the other end of its calls
      * (TwilioService::busyNumbers()).
      *
+     * A key may also be a number as an admin typed it: one another call has
+     * claimed (#540). So each pair is compared both ways, and a claim on
+     * "555-111-0000" matches the same volunteer listed as "+1 555 111 0000".
+     * For a key Twilio reported, which is E.164, the second way only adds an
+     * exact match.
+     *
      * @param iterable<string, list<string>> $busy
      */
     public static function isAnyOf(?string $configured, iterable $busy): bool
     {
         foreach ($busy as $number => $otherEnds) {
-            if (self::same($configured, (string) $number, $otherEnds)) {
+            if (self::same($configured, (string) $number, $otherEnds)
+                || self::same((string) $number, $configured, $otherEnds)) {
                 return true;
             }
         }
