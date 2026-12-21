@@ -109,6 +109,55 @@ class PhoneNumbers
         return false;
     }
 
+    /**
+     * Whether $a and $b, both as an admin typed them, are the same phone
+     * ("(555) 111-0000" and "+1 555 111 0000"). $homes is as for same(): the
+     * number they are dialed from decides the country of one in national format.
+     *
+     * @param iterable<string> $homes
+     */
+    public static function sameConfigured(?string $a, ?string $b, iterable $homes = []): bool
+    {
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (trim($a) === trim($b)) {
+            return trim($a) !== '';
+        }
+
+        [$aNumber, $aInternational] = self::parse($a);
+        [$bNumber, $bInternational] = self::parse($b);
+        if ($aNumber === '' || $bNumber === '') {
+            return false;
+        }
+        if ($aNumber === $bNumber && $aInternational === $bInternational) {
+            return true;
+        }
+
+        return (!$aInternational && self::same($aNumber, '+' . $bNumber, $homes))
+            || (!$bInternational && self::same($bNumber, '+' . $aNumber, $homes));
+    }
+
+    /**
+     * The digits of a number as an admin typed it, without its extension, "+",
+     * "00" or trunk prefix, and whether it was written with its country code.
+     *
+     * @return array{string, bool}
+     */
+    private static function parse(string $configured): array
+    {
+        $number = self::withoutExtension($configured);
+        $digits = self::digits($number);
+        if (str_starts_with($number, '+')) {
+            return [$digits, true];
+        }
+        if (str_starts_with($digits, '00')) {
+            return [substr($digits, 2), true];
+        }
+
+        return [ltrim($digits, '0'), false];
+    }
+
     /** The number, up to the first character that is not a digit or its punctuation. */
     public static function withoutExtension(string $number): string
     {

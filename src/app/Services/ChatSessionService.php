@@ -75,6 +75,7 @@ class ChatSessionService extends Service
         $routingParams->volunteer_type = VolunteerType::SMS;
         $routingParams->volunteer_responder = VolunteerResponderOption::UNSPECIFIED;
         $routingParams->volunteer_language = $this->settings->get('language');
+        $routingParams->dialed_from = $this->getOutboundCallerId($callHandling);
 
         try {
             $activeVolunteers = $this->volunteerService->getHelplineVolunteersActiveNow($routingParams);

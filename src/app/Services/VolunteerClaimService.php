@@ -52,6 +52,9 @@ class VolunteerClaimService
     /** Added to the call's ring timeout: how long a claim outlives its last ring. */
     public const GRACE_SECONDS = 30;
 
+    /** How long a conference is remembered as started: well past Twilio's last retry of a callback. */
+    public const STARTED_SECONDS = 3600;
+
     /** The statuses Twilio ends a call with: after one of these the volunteer is free. */
     public const FINAL_STATUSES = [
         TwilioCallStatus::COMPLETED,
@@ -226,6 +229,52 @@ class VolunteerClaimService
     }
 
     /**
+     * Whether the caller for whom to start dialing is new: true the first time
+     * it is asked about conference $conferenceSid, false after that. Twilio can
+     * deliver the callback that starts the dialer more than once, and each one
+     * would dial and text the volunteers again (#1331).
+     *
+     * One short list per service body, under its lock, like the claims. It
+     * fails open: with no lock or cache, the answer is true.
+     */
+    public function startDialing(int|string $serviceBodyId, string $conferenceSid): bool
+    {
+        return $this->whileChoosing($serviceBodyId, function (bool $locked) use ($serviceBodyId, $conferenceSid): bool {
+            try {
+                $started = $this->readStarted($serviceBodyId);
+                if (isset($started[$conferenceSid])) {
+                    return false;
+                }
+                if ($locked) {
+                    $started[$conferenceSid] = now()->getTimestamp() + self::STARTED_SECONDS;
+                    $this->store()->put(self::startedKey($serviceBodyId), $started, self::STARTED_SECONDS);
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Could not record that dialing started for conference {$conferenceSid}: " . $e->getMessage());
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Forget startDialing() for $conferenceSid: it failed before anyone was
+     * dialed, so if Twilio delivers the callback again, that one should dial.
+     */
+    public function dialingNotStarted(int|string $serviceBodyId, string $conferenceSid): void
+    {
+        $this->whileLocked($serviceBodyId, "forget that dialing started for conference {$conferenceSid}", function () use ($serviceBodyId, $conferenceSid) {
+            try {
+                $started = $this->readStarted($serviceBodyId);
+                unset($started[$conferenceSid]);
+                $this->store()->put(self::startedKey($serviceBodyId), $started, self::STARTED_SECONDS);
+            } catch (\Throwable $e) {
+                Log::warning("Could not forget that dialing started for conference {$conferenceSid}: " . $e->getMessage());
+            }
+        });
+    }
+
+    /**
      * The numbers yap dials for $volunteer: none for voicemail, every number
      * in the group when blasting.
      *
@@ -250,6 +299,20 @@ class VolunteerClaimService
     public static function claimsKey(int|string $serviceBodyId): string
     {
         return "helpline-dial-claims:{$serviceBodyId}";
+    }
+
+    public static function startedKey(int|string $serviceBodyId): string
+    {
+        return "helpline-dial-started:{$serviceBodyId}";
+    }
+
+    /** @return array<string, int> conference sid => when to forget it */
+    private function readStarted(int|string $serviceBodyId): array
+    {
+        $stored = $this->store()->get(self::startedKey($serviceBodyId));
+        $now = now()->getTimestamp();
+
+        return array_filter(is_array($stored) ? $stored : [], fn ($until) => is_int($until) && $until > $now);
     }
 
     /** @param iterable<string> $homes */

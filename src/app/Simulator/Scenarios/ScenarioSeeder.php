@@ -59,7 +59,8 @@ class ScenarioSeeder
 
     /**
      * A volunteer on shift all day, every day, with the same times the admin's
-     * 24/7 button saves.
+     * 24/7 button saves. With $overlappingShift, also on a second shift that
+     * covers the whole day too, so they are always on two (#1331).
      *
      * @return array<string, mixed>
      */
@@ -69,10 +70,12 @@ class ScenarioSeeder
         int $gender = VolunteerGender::UNSPECIFIED,
         bool $responder = false,
         string $type = VolunteerType::PHONE,
+        bool $overlappingShift = false,
     ): array {
         $shifts = [];
         foreach (range(1, 7) as $day) {
-            $shifts[] = ['day' => $day, 'tz' => 'UTC', 'start_time' => '12:00 AM', 'end_time' => '11:59 PM', 'type' => $type];
+            $shift = ['day' => $day, 'tz' => 'UTC', 'start_time' => '12:00 AM', 'end_time' => '11:59 PM', 'type' => $type];
+            array_push($shifts, ...array_fill(0, $overlappingShift ? 2 : 1, $shift));
         }
 
         return [
