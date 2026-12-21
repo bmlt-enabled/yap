@@ -158,9 +158,14 @@ class VolunteerService extends Service
      * blasting) go to voicemail, and the ones that loop forever dial as if
      * nobody were busy, so a caller is never stuck.
      *
+     * $refused holds the numbers Twilio has just refused to call for this
+     * caller (#1276). They are never picked, not even by the strategies that
+     * loop forever: once nobody else is left, those go to voicemail too.
+     *
      * @param ?callable(): array<string, list<string>> $busyNumbers
+     * @param list<string> $refused
      */
-    public function getHelplineVolunteer($volunteer_routing_params, ?callable $busyNumbers = null)
+    public function getHelplineVolunteer($volunteer_routing_params, ?callable $busyNumbers = null, array $refused = [])
     {
         try {
             $volunteers = $this->getHelplineVolunteersActiveNow($volunteer_routing_params);
@@ -168,7 +173,12 @@ class VolunteerService extends Service
             if (isset($volunteers) && count($volunteers) > 0) {
                 // Asked once, and only if a volunteer is about to be dialed.
                 $busy = null;
-                $isBusy = function ($volunteer) use (&$busy, $busyNumbers): bool {
+                $isRefused = fn ($volunteer): bool => $refused !== []
+                    && array_diff(VolunteerClaimService::numbersToDial(new Volunteer($volunteer->contact)), $refused) === [];
+                $isBusy = function ($volunteer) use (&$busy, $busyNumbers, $isRefused): bool {
+                    if ($isRefused($volunteer)) {
+                        return true;
+                    }
                     $busy ??= $busyNumbers === null ? [] : $busyNumbers();
                     if (PhoneNumbers::isAnyOf($volunteer->contact, $busy)) {
                         Log::info("Skipping volunteer {$volunteer->contact}: already on a call");
@@ -192,11 +202,21 @@ class VolunteerService extends Service
                     }
 
                     // Everyone is busy: dial as if nobody were, so the caller is never stuck.
-                    $volunteer = $volunteers[$tracker % $count];
-                    return new Volunteer($volunteer->contact, $volunteer);
+                    for ($step = $tracker; $step < $tracker + $count; $step++) {
+                        if (!$isRefused($volunteers[$step % $count])) {
+                            $volunteer_routing_params->tracker = $step;
+                            $volunteer = $volunteers[$step % $count];
+                            return new Volunteer($volunteer->contact, $volunteer);
+                        }
+                    }
+
+                    return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::RANDOM_LOOP_FOREVER) {
                     $free = array_values(array_filter($volunteers, fn ($volunteer) => !$isBusy($volunteer)));
-                    $pool = count($free) > 0 ? $free : $volunteers;
+                    $pool = count($free) > 0 ? $free : array_values(array_filter($volunteers, fn ($volunteer) => !$isRefused($volunteer)));
+                    if (count($pool) == 0) {
+                        return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
+                    }
                     $volunteer = $pool[rand(0, count($pool) - 1)];
                     return new Volunteer($volunteer->contact, $volunteer);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::RANDOM_CYCLE_AND_VOICEMAIL) {

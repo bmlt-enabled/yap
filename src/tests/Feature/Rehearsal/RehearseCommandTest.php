@@ -1363,6 +1363,78 @@ test('simultaneous-callers: without a fifth number the row is skipped', function
         ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is not set');
 });
 
+// --- refused-volunteer (#1276) ------------------------------------------------------
+
+const R_BLOCKED = '+15550001276';
+
+/** Volunteer 1 can't be called; yap dials volunteer 2, who joins the caller. */
+function refusedVolunteerWorld(array $checks): void
+{
+    putenv('REHEARSAL_BLOCKED_NUMBER=' . R_BLOCKED);
+    fakeStaging([
+        R_ADMIN_URL . '/api/v1/upgrade' => Http::response(['status' => true, 'message' => 'Ready To Yap!', 'warnings' => implode(' ', array_column($checks, 'message')), 'checks' => $checks]),
+        R_ADMIN_URL . '/api/v1/databaseSchema' => Http::response(['supported' => true, 'pending' => false, 'tables' => []]),
+        R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['last_7_days' => 0, 'failures' => []]),
+    ]);
+    $world = test()->world;
+    $robot = null;
+    $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$robot) {
+        if (fromCaller($world, $sid) && str_contains($twiml, 'digits="1"')) {
+            $robot = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+            $world->heard($robot, 'You have a call from the helpline, press 1 to accept.');
+        } elseif (fromCaller($world, $sid) && str_contains($twiml, 'Pineapple')) {
+            $world->heard($robot, 'this is the rehearsal caller pineapple');
+        } elseif ($sid === $robot && str_contains($twiml, 'Watermelon')) {
+            $world->heard(array_key_first($world->calls), 'this is the rehearsal volunteer watermelon');
+        }
+    });
+}
+
+function refusedCallsCheck(string $message): array
+{
+    return ['id' => 'twilio_refused_calls', 'label' => 'Twilio calls to volunteers', 'status' => 'warn', 'message' => $message];
+}
+
+const R_REFUSED_ALERT = 'Twilio refused calls to volunteer number ending in 1276: 21215 Account not authorized to call [number] (once, last 2024-02-19 20:00 UTC).';
+
+test('refused-volunteer: the caller reaches volunteer 2, the alert shows, and system-health expects it', function () {
+    try {
+        refusedVolunteerWorld([refusedCallsCheck(R_REFUSED_ALERT)]);
+        runRehearsal(['scenarios' => ['refused-volunteer', 'system-health'], '--no-retry' => true]);
+    } finally {
+        putenv('REHEARSAL_BLOCKED_NUMBER');
+    }
+
+    expect(rehearsalReport())->toContain('### `refused-volunteer` — ✅ pass')
+        ->toContain('System Health: "Twilio refused calls to volunteer number ending in 1276')
+        ->toContain('### `system-health` — ✅ pass')
+        ->not->toContain('5550001276');
+    // The blocked number isn't ours: it is seeded as a volunteer, never repointed.
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), R_ADMIN_URL . '/api/v1/volunteers?')
+        && $request[0]['volunteer_phone_number'] === R_BLOCKED);
+});
+
+test('refused-volunteer fails without the alert, and system-health fails on any other refused number', function () {
+    try {
+        refusedVolunteerWorld([refusedCallsCheck(R_REFUSED_ALERT . ' ' . str_replace('1276', '0003', R_REFUSED_ALERT))]);
+        runRehearsal(['scenarios' => ['refused-volunteer', 'system-health'], '--no-retry' => true]);
+    } finally {
+        putenv('REHEARSAL_BLOCKED_NUMBER');
+    }
+
+    expect(rehearsalReport())->toContain('### `refused-volunteer` — ❌ fail')
+        ->toContain('### `system-health` — ❌ fail');
+});
+
+test('refused-volunteer: without REHEARSAL_BLOCKED_NUMBER the row is skipped', function () {
+    fakeStaging();
+
+    expect(runRehearsal(['scenarios' => ['refused-volunteer']]))->not->toBe(0)
+        ->and(rehearsalReport())->toContain('⏭️ skipped')
+        ->toContain('REHEARSAL_BLOCKED_NUMBER is not set');
+});
+
 test('a staging install in a subfolder is named in the report, and the helpline points at it there', function () {
     fakeStaging();
     putenv('REHEARSAL_BASE_URL=https://staging.ngrok.test/yap');

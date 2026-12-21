@@ -243,6 +243,9 @@ class TwilioSimulator
     {
         $legs = [];
         foreach ($this->outbound('calls.create', $after) as $request) {
+            if (($request['response_status'] ?? 201) >= 400) {
+                continue; // refused: there is no call (refusedCalls())
+            }
             $data = $request['data'];
             $legs[] = new SimulatedCall(
                 $this,
@@ -258,6 +261,19 @@ class TwilioSimulator
         }
 
         return $legs;
+    }
+
+    /**
+     * The numbers fake Twilio refused to call since request id $after.
+     *
+     * @return list<string>
+     */
+    public function refusedCalls(int $after = 0): array
+    {
+        return array_values(array_map(
+            fn (array $request) => (string) ($request['data']['To'] ?? ''),
+            array_filter($this->outbound('calls.create', $after), fn (array $request) => $request['response_status'] >= 400),
+        ));
     }
 
     public function joinConference(string $friendlyName, string $callSid): array

@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
 use Twilio\Exceptions\ConfigurationException;
 use Twilio\Exceptions\RestException;
+use Twilio\Exceptions\TwilioException;
 use Twilio\Rest\Client;
+use Twilio\TwiML\VoiceResponse;
 
 class TwilioService extends Service
 {
@@ -127,10 +129,7 @@ class TwilioService extends Service
             try {
                 if ($this->client()->calls($masterCallSid)->fetch()->status === TwilioCallStatus::INPROGRESS) {
                     Log::debug("Call blasting no answer, calling voicemail.");
-                    $this->client()->calls($masterCallSid)->update([
-                        "method" => "GET",
-                        "url" => $voicemailUrl,
-                    ]);
+                    $this->sendToVoicemail($masterCallSid, $voicemailUrl);
                 } else {
                     Log::debug("Caller hung up before we could send to voicemail.");
                 }
@@ -138,6 +137,44 @@ class TwilioService extends Service
                 // Not counted, so if Twilio repeats the callback it can try again.
                 session()->put('no_answer_count', $noAnswerCount - 1);
                 throw $e;
+            }
+        }
+    }
+
+    /**
+     * Send the caller's live call to voicemail. If Twilio refuses that too
+     * there is nobody left to try, so the caller is told goodbye rather than
+     * left on hold (#1276).
+     */
+    public function sendToVoicemail(string $callSid, string $voicemailUrl): void
+    {
+        try {
+            $this->client()->calls($callSid)->update([
+                "method" => "GET",
+                "url" => $voicemailUrl,
+            ]);
+        } catch (TwilioException $e) {
+            Log::critical("Could not send caller {$callSid} to voicemail, so their call is ended: " . $e->getMessage());
+            $this->sayGoodbye($callSid);
+        }
+    }
+
+    private function sayGoodbye(string $callSid): void
+    {
+        $twiml = new VoiceResponse();
+        $twiml->say($this->settings()->word('thank_you_for_calling_goodbye'))
+            ->setVoice($this->settings()->voice())
+            ->setLanguage($this->settings()->get('language'));
+        $twiml->hangup();
+
+        try {
+            $this->client()->calls($callSid)->update(["twiml" => (string) $twiml]);
+        } catch (TwilioException $e) {
+            Log::critical("Could not say goodbye to caller {$callSid}, hanging up: " . $e->getMessage());
+            try {
+                $this->hup($callSid);
+            } catch (TwilioException $e) {
+                Log::critical("Could not hang up on caller {$callSid}: " . $e->getMessage());
             }
         }
     }

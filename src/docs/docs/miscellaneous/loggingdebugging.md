@@ -47,6 +47,18 @@ Failures are kept for 30 days. They hold the CallSid, which call records already
 
 Twilio's own error log (**Monitor → Logs → Errors** in the Twilio Console) still catches what yap never sees, such as timeouts and invalid TwiML.
 
+## Refused volunteer calls
+
+When Twilio refuses to call a volunteer, **System Health** and the **Dashboard** show a warning such as:
+
+> Twilio refused calls to volunteer number ending in 2222: 21215 [HTTP 400] Unable to create record: Account not authorized to call [number] (3 times, last 2026-12-21 22:26 UTC).
+
+- There is one alert per number and error, with a count and the time of the last one.
+- Only the last four digits are shown, because `GET /api/v1/upgrade` needs no login. The full number is in the call's **Volunteer Number is Bad** event and in `laravel.log`.
+- An alert goes away when Twilio next accepts a call to that number, or 30 days after the last refusal.
+
+The number at the start of the error is Twilio's [error code](https://www.twilio.com/docs/api/errors). If every volunteer is listed, the problem is the Twilio account rather than one number: check its status, balance and **Voice → Settings → Geo permissions**. Callers still reach the next volunteer or voicemail: see [Call Strategies](../helpline/call-strategies#when-twilio-refuses-to-call-a-volunteer).
+
 ## Call-flow tracing
 
 Set `$debug = true` and place a test call. Yap logs the Twilio request parameters and routing decisions. Pair this with Twilio's call SID in both logs to follow a single caller through the IVR.
