@@ -260,7 +260,7 @@ class HelplineController extends Controller
                 ($request->get('CallStatus') == TwilioCallStatus::NOANSWER
                     || $request->get('CallStatus') == TwilioCallStatus::FAILED
                     || $request->get('CallStatus') == TwilioCallStatus::BUSY)) {
-                $this->twilio->incrementNoAnswerCount();
+                $this->countNoAnswer($request);
             }
 
             return response([])->header("Content-Type", "application/json");
@@ -327,6 +327,78 @@ class HelplineController extends Controller
             }
         }
 
+        // The conference's first callback starts the dialer, and a volunteer
+        // leg's final status moves it on. If Twilio delivers one again, acting
+        // on it again would dial and text volunteers twice (#1331).
+        $callback = null;
+        if (count($conferences) > 0) {
+            $callback = $request->has('SequenceNumber') && intval($request->get('SequenceNumber')) == 1
+                ? VolunteerClaimService::conferenceStarted($conferences[0]->sid)
+                : $this->finishedLeg($request);
+        }
+        if ($callback === null) {
+            return $this->conferenceCallback($request, $serviceBodyCallHandling, $conferences);
+        }
+
+        $serviceBodyId = $serviceBodyCallHandling->service_body_id;
+        if (!$this->claims->actOnce($serviceBodyId, $callback)) {
+            Log::info("Ignoring a repeated callback for conference {$request->get('FriendlyName')} ({$callback})");
+            return response([])->header("Content-Type", "application/json");
+        }
+
+        $reachedOut = false;
+        try {
+            return $this->conferenceCallback($request, $serviceBodyCallHandling, $conferences, $reachedOut);
+        } finally {
+            // Nobody was dialed or texted, so a repeat of the callback may try again.
+            if (!$reachedOut) {
+                $this->claims->notActedOn($serviceBodyId, $callback);
+            }
+        }
+    }
+
+    /** The name actOnce() knows this request by if it is a volunteer leg's final status, or null. */
+    private function finishedLeg(Request $request): ?string
+    {
+        $callSid = $request->get('CallSid');
+        if ($request->has('StatusCallbackEvent') || !is_string($callSid) || $callSid === ''
+            || !in_array($request->get('CallStatus'), VolunteerClaimService::FINAL_STATUSES, true)) {
+            return null;
+        }
+
+        return VolunteerClaimService::legFinished($callSid);
+    }
+
+    /**
+     * Count a blasted leg nobody answered, once: counted twice, it would send
+     * the caller to voicemail while another volunteer's phone still rings.
+     */
+    private function countNoAnswer(Request $request): void
+    {
+        $serviceBodyId = $request->get('service_body_id');
+        $callback = $serviceBodyId === null ? null : $this->finishedLeg($request);
+        if ($callback !== null && !$this->claims->actOnce($serviceBodyId, $callback)) {
+            Log::info("Ignoring a repeated callback for a blasted volunteer ({$callback})");
+            return;
+        }
+
+        try {
+            $this->twilio->incrementNoAnswerCount();
+        } catch (\Throwable $e) {
+            if ($callback !== null) {
+                $this->claims->notActedOn($serviceBodyId, $callback);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Act on a callback for the caller's conference: dial the next volunteer
+     * (or send the caller to voicemail), or clean up after someone who left.
+     * $reachedOut is set once yap is about to dial, text or redirect anyone.
+     */
+    private function conferenceCallback(Request $request, $serviceBodyCallHandling, array $conferences, bool &$reachedOut = false)
+    {
         if (count($conferences) > 0) {
             $sms_body = $this->settings->word('you_have_an_incoming_phoneline_call_from') . " ";
 
@@ -390,6 +462,7 @@ class HelplineController extends Controller
                                 $callerNumber .= "+" . trim($callerNumber);
                             }
                             Log::debug("callerNumber: " . $callerNumber . ", callerSid: " . $callerSid);
+                            $reachedOut = true;
                             if ($callConfig->volunteer->phoneNumber == SpecialPhoneNumber::VOICE_MAIL || $callConfig->volunteer->phoneNumber == SpecialPhoneNumber::UNKNOWN) {
                                 Log::debug("Calling voicemail.");
                                 $this->twilio->client()->calls($callerSid)->update(array(
@@ -518,6 +591,7 @@ class HelplineController extends Controller
         $volunteer_routing_parameters->volunteer_gender = session()->get('Gender') ?? VolunteerGender::UNSPECIFIED;
         $volunteer_routing_parameters->volunteer_responder = VolunteerResponderOption::UNSPECIFIED;
         $volunteer_routing_parameters->volunteer_language = $this->settings->get('language');
+        $volunteer_routing_parameters->dialed_from = is_string($caller_id) ? $caller_id : null;
         session()->put("volunteer_routing_parameters", $volunteer_routing_parameters);
         $config->volunteer_routing_params = $volunteer_routing_parameters;
         // Skip volunteers already on one of yap's calls (#1738), or that another

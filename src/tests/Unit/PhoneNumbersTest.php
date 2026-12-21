@@ -71,3 +71,32 @@ test('isAnyOf finds a configured number among the numbers on calls', function ()
         // The same digits after a UK country code, on a call with a US number: another phone.
         ->and(PhoneNumbers::isAnyOf('(555) 111-0001', ['+445551110001' => ['+12125551212']]))->toBeFalse();
 });
+
+test('two configured numbers are the same phone however each is typed', function (string $a, string $b, array $homes) {
+    expect(PhoneNumbers::sameConfigured($a, $b, $homes))->toBeTrue()
+        ->and(PhoneNumbers::sameConfigured($b, $a, $homes))->toBeTrue();
+})->with([
+    'both national' => ['(555) 111-0000', '555-111-0000', ['+12125551212']],
+    'national and E.164' => ['(555) 111-0000', '+15551110000', ['+12125551212']],
+    'national and a leading 1' => ['(555) 111-0000', '1-555-111-0000', ['+12125551212']],
+    'both national with a trunk 0' => ['07700 900123', '07700900123', ['+442071838750']],
+    'trunk 0 and 00' => ['07700 900123', '0044 7700 900123', ['+442071838750']],
+    '+ and 00' => ['+44 7700 900123', '0044 7700 900123', ['+12125551212']],
+    'no usable home' => ['(555) 111-0000', '+15551110000', ['0000000000']],
+    'country code without a +' => ['447700900123', '+44 7700 900123', ['+442071838750']],
+    'country code without a +, no usable home' => ['447700900123', '+44 7700 900123', []],
+    'not a phone number, but identical' => ['client:one', 'client:one', []],
+]);
+
+test('two configured numbers are different phones', function (?string $a, ?string $b, array $homes) {
+    expect(PhoneNumbers::sameConfigured($a, $b, $homes))->toBeFalse()
+        ->and(PhoneNumbers::sameConfigured($b, $a, $homes))->toBeFalse();
+})->with([
+    'another number' => ['(555) 111-0000', '(555) 111-0001', []],
+    'same digits in another country' => ['(555) 111-0000', '+52 555 111 0000', ['+12125551212']],
+    'national digits that spell an international number' => ['(475) 234-5678', '+47 52 34 56 78', ['+12125551212']],
+    'written in two countries' => ['+1 555 111 0000', '+52 555 111 0000', []],
+    'two clients' => ['client:one', 'client:two', []],
+    'nothing' => ['', '', []],
+    'null' => [null, '+15551110000', []],
+]);

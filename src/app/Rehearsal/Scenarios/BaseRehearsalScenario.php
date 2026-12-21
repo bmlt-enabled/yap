@@ -77,9 +77,10 @@ abstract class BaseRehearsalScenario implements RehearsalScenario
         int $gender = VolunteerGender::UNSPECIFIED,
         bool $responder = false,
         string $type = VolunteerType::PHONE,
+        bool $overlappingShift = false,
     ): array {
         $name = $role === 'volunteerFemale' ? 'Rehearsal Volunteer 2 (woman)' : 'Rehearsal Volunteer 1 (man)';
-        $volunteer = ScenarioSeeder::volunteer($name, $rehearsal->config->$role, $gender, $responder, $type);
+        $volunteer = ScenarioSeeder::volunteer($name, $rehearsal->config->$role, $gender, $responder, $type, $overlappingShift);
         $volunteer['volunteer_notes'] = 'Seeded by php artisan yap:rehearse';
 
         return $volunteer;

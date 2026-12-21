@@ -88,6 +88,13 @@ class VolunteerService extends Service
         }
     }
 
+    /**
+     * The volunteers on shift now who match $volunteer_routing_params, each
+     * phone once. The schedule has an entry per shift, so a volunteer on two
+     * overlapping shifts, or listed both alone and in a group, matches more
+     * than once; whoever is called or texted from this list must be only once
+     * (#1331). The first entry is kept, so the order stays the admin's.
+     */
     public function getHelplineVolunteersActiveNow($volunteer_routing_params): array
     {
         try {
@@ -107,10 +114,33 @@ class VolunteerService extends Service
                 }
             }
 
-            return $activeNow;
+            return $this->onePerPhone($activeNow, $volunteer_routing_params->dialed_from);
         } catch (NoVolunteersException $nve) {
             throw $nve;
         }
+    }
+
+    /**
+     * $volunteers without the entries for a phone already in the list.
+     *
+     * @param list<VolunteerInfo> $volunteers
+     * @return list<VolunteerInfo>
+     */
+    private function onePerPhone(array $volunteers, ?string $dialedFrom): array
+    {
+        $homes = $dialedFrom === null ? [] : [$dialedFrom];
+        $unique = [];
+        foreach ($volunteers as $volunteer) {
+            foreach ($unique as $kept) {
+                if (PhoneNumbers::sameConfigured($volunteer->contact, $kept->contact, $homes)) {
+                    Log::debug("Volunteer {$volunteer->contact} is on shift more than once right now; counted once");
+                    continue 2;
+                }
+            }
+            $unique[] = $volunteer;
+        }
+
+        return $unique;
     }
 
     /**

@@ -802,14 +802,19 @@ test('custom-extensions: the greeting plays and the extension rings its number',
     expect($keyed)->toBe($greetingPlays);
 })->with(['greeting fetched' => true, 'greeting never fetched' => false]);
 
-test('call-blasting: both volunteers ring at once, one rejects, the other connects', function () {
+test('call-blasting: both volunteers ring at once, one rejects, the other connects, and each gets one call and one text', function (int $callsToFirst, int $textsToFirst) {
     fakeStaging();
     $world = $this->world;
     $answered = null;
     $world->onPlace(fn (string $sid) => $world->heard($sid, R_MENU));
-    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$answered) {
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$answered, $callsToFirst, $textsToFirst) {
         if (fromCaller($world, $sid) && str_contains($twiml, 'digits="1"')) {
-            $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            foreach (range(1, $callsToFirst) as $ignored) {
+                $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            }
+            foreach ([...array_fill(0, $textsToFirst, R_VOLUNTEER_MAN), R_VOLUNTEER_WOMAN] as $volunteer) {
+                $world->text(R_HELPLINE, $volunteer, 'You have an incoming phoneline call from ' . R_CALLER . '. ');
+            }
             $answered = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
             $world->heard($answered, 'You have a call from the helpline, press 1 to accept.');
         } elseif (fromCaller($world, $sid) && str_contains($twiml, 'Pineapple')) {
@@ -819,10 +824,18 @@ test('call-blasting: both volunteers ring at once, one rejects, the other connec
         }
     });
 
-    expect(rehearseScenario('call-blasting'))->toContain('### `call-blasting` — ✅ pass')
-        ->toContain('both volunteers rung at once (0.0s apart)')
+    $report = rehearseScenario('call-blasting');
+
+    expect($report)->toContain('both volunteers rung at once (0.0s apart)')
         ->toContain('volunteer 1 rejecting did not send the caller to voicemail');
-});
+    if ($callsToFirst === 1 && $textsToFirst === 1) {
+        expect($report)->toContain('### `call-blasting` — ✅ pass')
+            ->toContain('each volunteer got exactly one call and one text');
+    } else {
+        expect($report)->toContain('### `call-blasting` — ❌ fail')
+            ->toContain("yap called them {$callsToFirst} time(s) and texted them {$textsToFirst} time(s)");
+    }
+})->with(['once each' => [1, 1], 'volunteer 1 texted twice' => [1, 2], 'volunteer 1 called twice' => [2, 1]]);
 
 test('gender-routing: each choice rings only that volunteer', function (bool $wrongToo) {
     fakeStaging();

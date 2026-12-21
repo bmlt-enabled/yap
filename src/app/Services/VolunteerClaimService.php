@@ -52,6 +52,9 @@ class VolunteerClaimService
     /** Added to the call's ring timeout: how long a claim outlives its last ring. */
     public const GRACE_SECONDS = 30;
 
+    /** How long a callback is remembered: well past Twilio's last retry of it. */
+    public const SEEN_SECONDS = 3600;
+
     /** The statuses Twilio ends a call with: after one of these the volunteer is free. */
     public const FINAL_STATUSES = [
         TwilioCallStatus::COMPLETED,
@@ -226,6 +229,66 @@ class VolunteerClaimService
     }
 
     /**
+     * Whether to act on a callback that moves a call on: true the first time it
+     * is asked about $callback, false after that. Twilio can deliver a callback
+     * more than once, and acting on each would dial and text volunteers again,
+     * or give up on ones still ringing (#1331).
+     *
+     * One short list per service body, under its lock, like the claims. It
+     * fails open: with no lock or cache, the answer is true.
+     *
+     * @param string $callback conferenceStarted() or legFinished()
+     */
+    public function actOnce(int|string $serviceBodyId, string $callback): bool
+    {
+        return $this->whileChoosing($serviceBodyId, function (bool $locked) use ($serviceBodyId, $callback): bool {
+            try {
+                $seen = $this->readSeen($serviceBodyId);
+                if (isset($seen[$callback])) {
+                    return false;
+                }
+                if ($locked) {
+                    $seen[$callback] = now()->getTimestamp() + self::SEEN_SECONDS;
+                    $this->store()->put(self::seenKey($serviceBodyId), $seen, self::SEEN_SECONDS);
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Could not record the callback {$callback}: " . $e->getMessage());
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Forget actOnce() for $callback: acting on it reached nobody, so if Twilio
+     * delivers it again, that one should be acted on.
+     */
+    public function notActedOn(int|string $serviceBodyId, string $callback): void
+    {
+        $this->whileLocked($serviceBodyId, "forget the callback {$callback}", function () use ($serviceBodyId, $callback) {
+            try {
+                $seen = $this->readSeen($serviceBodyId);
+                unset($seen[$callback]);
+                $this->store()->put(self::seenKey($serviceBodyId), $seen, self::SEEN_SECONDS);
+            } catch (\Throwable $e) {
+                Log::warning("Could not forget the callback {$callback}: " . $e->getMessage());
+            }
+        });
+    }
+
+    /** The callback that starts the dialer: the first one of a caller's conference. */
+    public static function conferenceStarted(string $conferenceSid): string
+    {
+        return "conference:{$conferenceSid}";
+    }
+
+    /** A volunteer leg's final status. The legs of a blast share a dial id, so it goes by the leg's own CallSid. */
+    public static function legFinished(string $callSid): string
+    {
+        return "leg:{$callSid}";
+    }
+
+    /**
      * The numbers yap dials for $volunteer: none for voicemail, every number
      * in the group when blasting.
      *
@@ -250,6 +313,20 @@ class VolunteerClaimService
     public static function claimsKey(int|string $serviceBodyId): string
     {
         return "helpline-dial-claims:{$serviceBodyId}";
+    }
+
+    public static function seenKey(int|string $serviceBodyId): string
+    {
+        return "helpline-dial-callbacks:{$serviceBodyId}";
+    }
+
+    /** @return array<string, int> callback => when to forget it */
+    private function readSeen(int|string $serviceBodyId): array
+    {
+        $stored = $this->store()->get(self::seenKey($serviceBodyId));
+        $now = now()->getTimestamp();
+
+        return array_filter(is_array($stored) ? $stored : [], fn ($until) => is_int($until) && $until > $now);
     }
 
     /** @param iterable<string> $homes */

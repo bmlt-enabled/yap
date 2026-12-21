@@ -16,4 +16,6 @@ class VolunteerRoutingParameters
     public int $volunteer_gender = VolunteerGender::UNSPECIFIED;
     public int $volunteer_responder = VolunteerResponderOption::UNSPECIFIED;
     public string $volunteer_language;
+    /** The number volunteers are called or texted from: the country a number typed in national format is in. */
+    public ?string $dialed_from = null;
 }

@@ -18,6 +18,10 @@ For a video walkthrough, see [Call Blasting and other Call Strategies Explained]
 | **Blasting, Then Voicemail** | Ring **all** active volunteers at the same time. The first person to answer takes the call. If nobody answers within the configured timeout, send the caller to voicemail. |
 | **Random Loop Once, Then Voicemail** | Randomize the list once for this call, then dial through that order one time. If no one answers, go to voicemail. |
 
+## Volunteers listed more than once
+
+Yap calls and texts a volunteer once per step, even if they are on shift more than once right now: on two overlapping shifts, or listed on their own and also in a [volunteer group](./volunteer-groups). Numbers are compared ignoring formatting, so `(555) 111-2222` and `+15551112222` count as one volunteer. The first entry in the list decides their place in the order. This applies to every call strategy, to SMS volunteer routing, and to the texts about a voicemail: a responder who is also a primary contact gets one.
+
 ## Volunteers already on a call
 
 Before each dial, Yap lists the calls in progress on your Twilio account. A volunteer whose number is on one of them (to or from) is skipped: Yap doesn't ring them, doesn't text them the incoming-call SMS, and moves on to the next volunteer. Numbers are compared ignoring formatting, so `(555) 111-2222` matches `+15551112222`. There is no setting for this.

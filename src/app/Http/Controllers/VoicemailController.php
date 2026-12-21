@@ -12,6 +12,7 @@ use App\Services\SettingsService;
 use App\Services\TwilioService;
 use App\Services\VoicemailService;
 use App\Services\VolunteerService;
+use App\Utilities\PhoneNumbers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Twilio\TwiML\VoiceResponse;
@@ -91,8 +92,9 @@ class VoicemailController extends Controller
             $callerNumber = "+" . trim($callerNumber);
         }
 
+        $primaryContacts = [];
         if ($serviceBodyCallHandling->primary_contact_number_enabled) {
-            $recipients = explode(",", $serviceBodyCallHandling->primary_contact_number);
+            $recipients = $primaryContacts = explode(",", $serviceBodyCallHandling->primary_contact_number);
             $this->voicemail->sendSmsForVoicemail(
                 $callSid,
                 $recordingUrl,
@@ -109,10 +111,17 @@ class VoicemailController extends Controller
                 $volunteer_routing_options->volunteer_responder = VolunteerResponderOption::ENABLED;
                 $volunteers = $this->volunteers->getHelplineVolunteersActiveNow($volunteer_routing_options);
                 $recipients = [];
+                $homes = array_filter([$volunteer_routing_options->dialed_from]);
                 foreach ($volunteers as $volunteer) {
+                    // A responder who is also a primary contact already got this text (#1331).
+                    foreach ($primaryContacts as $primaryContact) {
+                        if (PhoneNumbers::sameConfigured($volunteer->contact, $primaryContact, $homes)) {
+                            continue 2;
+                        }
+                    }
                     $recipients[] = $volunteer->contact;
                 }
-                if (count($volunteers) > 0) {
+                if (count($recipients) > 0) {
                     $this->voicemail->sendSmsForVoicemail(
                         $callSid,
                         $recordingUrl,
