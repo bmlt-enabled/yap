@@ -849,10 +849,6 @@ class CallFlowController extends Controller
         return response($twiml)->header("Content-Type", "text/xml; charset=utf-8");
     }
 
-    /**
-     * Returns the participants of the in-progress conference with the given name, or null when no such
-     * conference exists (e.g. the caller hung up, which ends the conference) or the Twilio lookup fails.
-     */
     /** The dial a volunteer leg was claimed under (#540), passed on to the next step of the leg. */
     private function dialIdParam(Request $request): string
     {
@@ -861,6 +857,10 @@ class CallFlowController extends Controller
         return is_string($dialId) && $dialId !== '' ? '&dial_id=' . urlencode($dialId) : '';
     }
 
+    /**
+     * Returns the participants of the in-progress conference with the given name, or null when no such
+     * conference exists (e.g. the caller hung up, which ends the conference) or the Twilio lookup fails.
+     */
     private function getInProgressConferenceParticipants($conferenceName): ?array
     {
         try {
