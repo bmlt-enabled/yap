@@ -182,6 +182,7 @@ test('a scenario that seeds the helpline passes', function (string $scenario) {
     'gender-routing',
     'call-blasting',
     'caller-hangup-before-accept',
+    'concurrent-callers',
     'voicemail-notifications',
     'dialback',
     'sms-helpline',
@@ -209,7 +210,7 @@ test('voicemail email is captured with the recording, downloaded with Basic Auth
 test('--list shows every scenario', function () {
     $output = simulate(['--list' => true]);
 
-    expect(ScenarioRegistry::all())->toHaveCount(17);
+    expect(ScenarioRegistry::all())->toHaveCount(18);
     foreach (ScenarioRegistry::all() as $name => $scenario) {
         expect($output)->toMatch('/^\s+' . preg_quote($name, '/') . '\s+' . preg_quote($scenario->description(), '/') . '$/m');
     }
@@ -218,7 +219,7 @@ test('--list shows every scenario', function () {
 test('running every scenario skips the ones that need a service body or --seed', function () {
     $output = simulate();
 
-    foreach (['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'voicemail-notifications', 'dialback'] as $helpline) {
+    foreach (['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'voicemail-notifications', 'dialback'] as $helpline) {
         expect($output)->toMatch("/^SKIP {$helpline}: pass --service-body/m");
     }
     expect($output)->toMatch('/^SKIP sms-helpline: pass --seed/m');
@@ -270,4 +271,29 @@ test('outbound requests and conference state are inspectable through the control
     $twilio->hup($call->sid);
     expect($twilio->client()->calls($call->sid)->fetch()->status)->toBe('completed')
         ->and($twilio->client()->conferences->read(['friendlyName' => 'sim-conf']))->toBe([]);
+});
+
+test('the fake account lists calls by status, as the busy-volunteer check reads them', function () {
+    $simulator = simulatorForTest();
+    $simulator->reset();
+
+    $simulator->markCallStatus('CAinprogress', '+12125551212', '+15555551301', 'in-progress');
+    $simulator->markCallStatus('CAringing', '+12125551212', '+15555551302', 'ringing');
+    $simulator->markCallStatus('CAcompleted', '+15555551311', '+12125551212', 'completed');
+
+    $twilio = new TwilioService();
+    $inProgress = $twilio->client()->calls->read(['status' => 'in-progress']);
+    expect(array_map(fn ($call) => $call->sid, $inProgress))->toBe(['CAinprogress'])
+        ->and($inProgress[0]->to)->toBe('+15555551301')
+        ->and($twilio->client()->calls->read())->toHaveCount(3)
+        ->and($twilio->busyNumbers())->toEqualCanonicalizing(['+12125551212', '+15555551301'])
+        ->and($simulator->outbound('calls.read'))->not->toBe([]);
+});
+
+test('every helpline scenario passes when they run one after another', function () {
+    expect(simulate([
+        'scenarios' => ['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'voicemail-notifications', 'dialback', 'sms-helpline'],
+        '--service-body' => '1006',
+        '--seed' => true,
+    ]))->toContain('PASS concurrent-callers');
 });

@@ -26,6 +26,7 @@ class ScenarioRegistry
             new GenderRoutingScenario(),
             new CallBlastingScenario(),
             new CallerHangupScenario(),
+            new ConcurrentCallersScenario(),
             new VoicemailNotificationsScenario(),
             new DialbackScenario(),
             new SmsHelplineScenario(),

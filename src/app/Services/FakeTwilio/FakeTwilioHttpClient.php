@@ -70,6 +70,7 @@ class FakeTwilioHttpClient implements Client
 
         return match (true) {
             $rest === 'Calls.json' && $method === 'POST' => ['calls.create', 201, $this->createCall($account, $data)],
+            $rest === 'Calls.json' && $method === 'GET' => ['calls.read', 200, $this->readCalls($account, $params)],
             (bool) preg_match('#^Calls/(?<sid>[^/]+)\.json$#', $rest, $c) => $this->callResource($method, $account, $c['sid'], $data, $url),
             $rest === 'Messages.json' && $method === 'POST' => ['messages.create', 201, $this->createMessage($account, $data)],
             $rest === 'Conferences.json' && $method === 'GET' => ['conferences.read', 200, $this->readConferences($account, $params)],
@@ -140,6 +141,17 @@ class FakeTwilioHttpClient implements Client
         ]);
 
         return $this->callPayload($account, $call);
+    }
+
+    /** The calls list, filtered by Status, To and From like Twilio's (#1738). */
+    private function readCalls(string $account, array $params): array
+    {
+        $calls = array_map(
+            fn (array $call) => $this->callPayload($account, $call),
+            $this->store->calls($params['Status'] ?? null, $params['To'] ?? null, $params['From'] ?? null),
+        );
+
+        return $this->page('calls', "/2010-04-01/Accounts/{$account}/Calls.json", $calls);
     }
 
     private function callPayload(string $account, array $call): array

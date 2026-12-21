@@ -84,6 +84,23 @@ class FakeTwilioStore
     }
 
     /**
+     * Calls, newest first, optionally only those with $status, to $to or from $from.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function calls(?string $status = null, ?string $to = null, ?string $from = null): array
+    {
+        $query = DB::table(self::CALLS)->orderByDesc('created_at')->orderByDesc('sid');
+        foreach (['status' => $status, 'to' => $to, 'from' => $from] as $column => $value) {
+            if ($value !== null) {
+                $query->where($column, $value);
+            }
+        }
+
+        return $query->get()->map(fn ($row) => (array) $row)->all();
+    }
+
+    /**
      * Insert or update a call. Unspecified fields keep their stored values.
      *
      * @param array<string, mixed> $attributes
