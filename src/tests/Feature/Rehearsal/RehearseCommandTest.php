@@ -1310,6 +1310,46 @@ test('concurrent-callers: without a fifth number the row is skipped, and the run
         ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is not set');
 });
 
+// --- simultaneous-callers (#540) ----------------------------------------------------
+
+test('simultaneous-callers: two callers press 1 at once and yap dials each volunteer once', function () {
+    fakeStaging();
+    try {
+        concurrentCallersWorld();
+        $report = rehearseScenario('simultaneous-callers');
+    } finally {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+    }
+
+    expect($report)->toContain('### `simultaneous-callers` — ✅ pass')
+        ->toContain('two callers rang the helpline and pressed 1 at the same moment')
+        ->toContain('yap dialed each volunteer once: volunteer 1 for one caller and volunteer 2 for the other, with no busy rollover')
+        ->toContain('connected in two pairs that heard only each other: the first caller and volunteer 1, the second caller and volunteer 2')
+        ->toContain('two conferences: 1006_1_1 (the first caller and volunteer 1) and 1006_2_2 (the second caller and volunteer 2)');
+});
+
+test('simultaneous-callers: yap dialing volunteer 1 for both callers fails the row, though the call rolls over (#540)', function () {
+    fakeStaging();
+    try {
+        concurrentCallersWorld(dialsBusy: true);
+        $report = rehearseScenario('simultaneous-callers');
+    } finally {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+    }
+
+    expect($report)->toContain('### `simultaneous-callers` — ❌ fail')
+        ->toContain('yap dialed volunteer 1 for both callers at once (2 calls;')
+        ->toContain('(#540)');
+});
+
+test('simultaneous-callers: without a fifth number the row is skipped', function () {
+    fakeStaging();
+
+    expect(runRehearsal(['scenarios' => ['simultaneous-callers']]))->not->toBe(0)
+        ->and(rehearsalReport())->toContain('⏭️ skipped')
+        ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is not set');
+});
+
 test('a staging install in a subfolder is named in the report, and the helpline points at it there', function () {
     fakeStaging();
     putenv('REHEARSAL_BASE_URL=https://staging.ngrok.test/yap');

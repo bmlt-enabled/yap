@@ -34,6 +34,7 @@ class RehearsalRegistry
         'admin-ui' => ['Admin UI in a browser: sign-in, reports and System Health render', ['admin-ui']],
         // Added after the ticket's rows, so their numbers stay as in #1685.
         'concurrent-callers' => ['Helpline: two callers at once; volunteer 1 is on the first call, so yap skips it for the second, which goes straight to volunteer 2, and the calls stay separate', ['concurrent-callers']],
+        'simultaneous-callers' => ['Helpline: two callers press 1 at the same moment (#540); yap dials each volunteer once, not volunteer 1 for both, and the calls stay separate', ['simultaneous-callers']],
     ];
 
     /**
@@ -74,6 +75,7 @@ class RehearsalRegistry
             new HelplineRolloverRehearsal(),
             new CallBlastingRehearsal(),
             new ConcurrentCallersRehearsal(),
+            new SimultaneousCallersRehearsal(),
             new GenderRoutingRehearsal(),
             new CallerHangupRehearsal(),
             new DialbackRehearsal(),
