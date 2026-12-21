@@ -28,6 +28,15 @@ Before each dial, Yap lists the calls in progress on your Twilio account. A volu
 
 If the list of calls can't be read (a Twilio error), Yap logs it and dials as if nobody were busy.
 
+Twilio lists a volunteer's call as in progress only once they answer. So that two callers who ask for someone at the same moment don't both ring the same volunteer, Yap also counts a volunteer as busy from the moment it dials them:
+
+- Yap chooses one caller's volunteer at a time per service body, and claims the numbers it is about to dial.
+- A claim ends when that volunteer's leg ends (completed, busy, no-answer, failed or canceled), or at the latest **Call Timeout** plus 30 seconds after the dial.
+- The second caller skips a claimed volunteer exactly as one already on a call, with the same fallbacks above.
+- With blasting, a second caller is left out of every number still ringing for the first. If all of them are, the second caller goes to voicemail.
+
+Claims are kept in Laravel's cache (the `file` cache by default). If the cache can't be used, Yap logs a warning and dials as before.
+
 ## Call timeout
 
 **Call Timeout** (seconds) on the same dialog controls how long each outdial leg rings before Yap treats it as no-answer and moves to the next step (next volunteer, blasting completion, or voicemail).

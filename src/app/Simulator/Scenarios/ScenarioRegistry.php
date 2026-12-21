@@ -27,6 +27,7 @@ class ScenarioRegistry
             new CallBlastingScenario(),
             new CallerHangupScenario(),
             new ConcurrentCallersScenario(),
+            new SimultaneousCallersScenario(),
             new VoicemailNotificationsScenario(),
             new DialbackScenario(),
             new SmsHelplineScenario(),

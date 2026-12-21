@@ -20,6 +20,7 @@ use App\Services\MeetingResultsService;
 use App\Services\RootServerService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
+use App\Services\VolunteerClaimService;
 use App\Services\VolunteerService;
 use App\Structures\CallConfig;
 use App\Structures\VolunteerRoutingParameters;
@@ -41,6 +42,7 @@ class HelplineController extends Controller
     protected MeetingResultsService $meetingResults;
     protected TwilioService $twilio;
     protected ConferenceService $conference;
+    protected VolunteerClaimService $claims;
 
     public function __construct(
         ConfigService    $config,
@@ -52,6 +54,7 @@ class HelplineController extends Controller
         MeetingResultsService $meetingResults,
         TwilioService $twilio,
         ConferenceService $conference,
+        VolunteerClaimService $claims,
     ) {
         $this->config = $config;
         $this->volunteers = $volunteers;
@@ -62,6 +65,7 @@ class HelplineController extends Controller
         $this->meetingResults = $meetingResults;
         $this->twilio = $twilio;
         $this->conference = $conference;
+        $this->claims = $claims;
     }
 
     public function search(Request $request)
@@ -247,6 +251,11 @@ class HelplineController extends Controller
     public function dial(Request $request)
     {
         if ($request->has('noop')) {
+            // A blasted volunteer leg ended: that volunteer is free again (#540).
+            if ($request->has('service_body_id')) {
+                $this->releaseEndedLeg($request, $request->get('service_body_id'));
+            }
+
             if ($request->has('CallStatus') &&
                 ($request->get('CallStatus') == TwilioCallStatus::NOANSWER
                     || $request->get('CallStatus') == TwilioCallStatus::FAILED
@@ -260,6 +269,10 @@ class HelplineController extends Controller
         Log::debug("Triggering volunteer call: CallSid={$request->get('CallSid')} SequenceNumber={$request->get('SequenceNumber')} CallStatus={$request->get('CallStatus')}");
 
         $serviceBodyCallHandling = $this->config->getCallHandling($this->settings->get('service_body_id'));
+
+        // A volunteer leg ended: that volunteer is free again, before the next
+        // one is chosen, so a strategy that loops can come back to them (#540).
+        $this->releaseEndedLeg($request, $serviceBodyCallHandling->service_body_id);
 
         if ($request->has('Debug') && intval($request->get('Debug')) == 1) {
             return response()
@@ -334,7 +347,9 @@ class HelplineController extends Controller
                         || $request->get('CallStatus') == TwilioCallStatus::COMPLETED
                         || $request->get('CallStatus') == TwilioCallStatus::FAILED
                         || $request->get('CallStatus') == TwilioCallStatus::BUSY ))) {
-                $callConfig = $this->getCallConfig($request, $serviceBodyCallHandling);
+                $callConfig = $this->getCallConfig($request, $serviceBodyCallHandling, claim: true);
+                // Claimed while choosing; any not dialed after all are released below.
+                $notDialed = VolunteerClaimService::numbersToDial($callConfig->volunteer);
 
                 if ($request->has('CallStatus') && $request->get('CallStatus') == TwilioCallStatus::NOANSWER) {
                     $this->call->insertCallEventRecord(EventId::VOLUNTEER_NOANSWER, (object)['to_number' => $request->get('Called')]);
@@ -401,12 +416,18 @@ class HelplineController extends Controller
                                     $callConfig->options['callerId'],
                                     $callConfig->options
                                 );
+                                $index = array_search($volunteer_number, $notDialed, true);
+                                if ($index !== false) {
+                                    unset($notDialed[$index]);
+                                }
                             }
                         }
                     } catch (TwilioException $e) {
                         Log::critical($e);
                     }
                 }
+
+                $this->claims->release($serviceBodyCallHandling->service_body_id, array_values($notDialed));
             } elseif ($request->has('StatusCallbackEvent') && $request->get('StatusCallbackEvent') == 'participant-leave') {
                 $conference_sid = $conferences[0]->sid;
                 $conference_participants = $this->twilio->client()->conferences($conference_sid)->participants;
@@ -443,7 +464,33 @@ class HelplineController extends Controller
         }
     }
 
-    private function getCallConfig($request, $serviceBodyCallHandling)
+    /**
+     * If $request is a volunteer leg's status callback with a final status,
+     * release yap's claim on that volunteer (#540). The leg was placed from
+     * the helpline's number, so that is the country a volunteer typed in
+     * national format was dialed in.
+     */
+    private function releaseEndedLeg(Request $request, $serviceBodyId): void
+    {
+        if ($request->has('StatusCallbackEvent')
+            || !in_array($request->get('CallStatus'), VolunteerClaimService::FINAL_STATUSES, true)) {
+            return;
+        }
+
+        $this->claims->legEnded(
+            $serviceBodyId,
+            $request->get('To') ?? $request->get('Called'),
+            array_filter([$request->get('From'), $request->get('Caller')], 'is_string'),
+        );
+    }
+
+    /**
+     * With $claim, the volunteer is chosen under the service body's lock and
+     * claimed before the lock is let go, so a call choosing at the same moment
+     * sees them as taken (#540). The caller must dial them, or release the
+     * claim.
+     */
+    private function getCallConfig($request, $serviceBodyCallHandling, bool $claim = false)
     {
         $tracker = !$request->has("tracker") ? 0 : $request->get("tracker");
 
@@ -468,12 +515,31 @@ class HelplineController extends Controller
         $volunteer_routing_parameters->volunteer_language = $this->settings->get('language');
         session()->put("volunteer_routing_parameters", $volunteer_routing_parameters);
         $config->volunteer_routing_params = $volunteer_routing_parameters;
-        // Skip volunteers already on one of yap's calls (#1738). This may move
-        // the tracker past them, so the next step reads it back from the params.
-        $volunteer = $this->volunteers->getHelplineVolunteer(
+        // Skip volunteers already on one of yap's calls (#1738), or that another
+        // call has just dialed and who have not answered yet (#540). This may
+        // move the tracker past them, so the next step reads it back from the params.
+        $serviceBodyId = $serviceBodyCallHandling->service_body_id;
+        $choose = fn () => $this->volunteers->getHelplineVolunteer(
             $config->volunteer_routing_params,
-            fn () => $this->twilio->busyNumbers()
+            function () use ($serviceBodyId) {
+                $busy = $this->twilio->busyNumbers();
+                foreach ($this->claims->claimedNumbers($serviceBodyId) as $number => $otherEnds) {
+                    $busy[$number] ??= $otherEnds;
+                }
+
+                return $busy;
+            }
         );
+        $volunteer = !$claim ? $choose() : $this->claims->whileChoosing($serviceBodyId, function () use ($choose, $serviceBodyId, $serviceBodyCallHandling) {
+            $volunteer = $choose();
+            $this->claims->claim(
+                $serviceBodyId,
+                VolunteerClaimService::numbersToDial($volunteer),
+                intval($serviceBodyCallHandling->call_timeout)
+            );
+
+            return $volunteer;
+        });
         $tracker = $config->volunteer_routing_params->tracker;
         $config->volunteer = $volunteer;
         $config->options = array(
@@ -482,7 +548,8 @@ class HelplineController extends Controller
                 . $request->get('FriendlyName') . '&service_body_id='
                 . $serviceBodyCallHandling->service_body_id . $this->settings->getSessionLink()),
             'statusCallback'       => $serviceBodyCallHandling->call_strategy == CycleAlgorithm::BLASTING
-                ? ($this->getWebhookUrl($request) . '/helpline-dialer.php?noop=1' . $this->settings->getSessionLink())
+                ? ($this->getWebhookUrl($request) . '/helpline-dialer.php?noop=1&service_body_id=' . $serviceBodyCallHandling->service_body_id
+                    . $this->settings->getSessionLink())
                 : ($this->getWebhookUrl($request) . '/helpline-dialer.php?service_body_id=' . $serviceBodyCallHandling->service_body_id
                     . ('&tracker=' . ++$tracker)
                     . ('&FriendlyName=' . $request->get('FriendlyName')
