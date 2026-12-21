@@ -10,6 +10,7 @@ use App\Services\SettingsService;
 use App\Services\TwilioService;
 use App\Services\VolunteerClaimService;
 use App\Structures\ServiceBodyCallHandling;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Sleep;
 use Tests\FakeTwilioHttpClient;
@@ -84,8 +85,9 @@ beforeEach(function () {
     ]);
 
     // Every caller's conference exists and holds just that caller, unless
-    // $this->participants says otherwise.
+    // $this->participants says otherwise, or $this->participantsError is set.
     $this->participants = 1;
+    $this->participantsError = null;
     $conferenceList = mock('Twilio\Rest\Api\V2010\Account\ConferenceList');
     $conferenceList->shouldReceive('read')->andReturnUsing(
         fn (array $filter) => [(object) ['status' => 'in-progress', 'sid' => $filter['friendlyName']]]
@@ -94,7 +96,9 @@ beforeEach(function () {
     $this->twilioClient->shouldReceive('conferences')->andReturnUsing(function (string $sid) {
         $participants = mock('Twilio\Rest\Api\V2010\Account\Conference\ParticipantList');
         $participants->shouldReceive('read')->andReturnUsing(
-            fn () => array_fill(0, $this->participants, (object) ['callSid' => "caller-{$sid}"])
+            fn () => $this->participantsError !== null
+                ? throw $this->participantsError
+                : array_fill(0, $this->participants, (object) ['callSid' => "caller-{$sid}"])
         );
         $context = mock('Twilio\Rest\Api\V2010\Account\ConferenceContext');
         $context->participants = $participants;
@@ -118,12 +122,15 @@ beforeEach(function () {
     });
 
     // Nobody has answered yet: Twilio lists no in-progress call. Every
-    // volunteer yap dials is recorded in $this->dialed.
+    // volunteer yap dials is recorded in $this->dialed, and the status
+    // callback yap gave that leg in $this->legCallbacks.
     $this->dialed = [];
+    $this->legCallbacks = [];
     $callList = mock('Twilio\Rest\Api\V2010\Account\CallList');
     $callList->shouldReceive('read')->with(['status' => TwilioCallStatus::INPROGRESS])->andReturn([]);
     $callList->shouldReceive('create')->andReturnUsing(function ($to, $from, $options) {
         $this->dialed[] = $to;
+        $this->legCallbacks[] = $options['statusCallback'];
         return mock('Twilio\Rest\Api\V2010\Account\CallInstance');
     });
     $this->twilioClient->calls = $callList;
@@ -141,13 +148,26 @@ beforeEach(function () {
         ])->assertStatus(200);
     };
 
-    // A volunteer leg ends, reported to the status callback yap gave it.
+    // The query of the status callback yap gave the $nth leg it dialed (from 0).
+    $this->legCallback = function (int $nth): array {
+        parse_str((string) parse_url($this->legCallbacks[$nth], PHP_URL_QUERY), $query);
+
+        return $query;
+    };
+
+    // A volunteer leg ends, reported to the status callback yap gave it, as
+    // Twilio would: the callback's own query plus the leg's status.
     $this->legEnded = function (string $conference, string $volunteerE164, string $status, int $tracker) {
-        $this->call('GET', '/helpline-dialer.php', [
-            'service_body_id' => $this->serviceBodyId,
-            'tracker' => $tracker,
-            'FriendlyName' => $conference,
-            'OriginalCallerId' => '+17775550000',
+        $callback = [];
+        foreach (array_keys($this->legCallbacks) as $nth) {
+            $query = ($this->legCallback)($nth);
+            if (($query['FriendlyName'] ?? null) === $conference && ($query['tracker'] ?? null) === (string) $tracker) {
+                $callback = $query;
+            }
+        }
+        expect($callback)->not->toBe([], "yap dialed no leg for {$conference} with tracker {$tracker}");
+
+        $this->call('GET', '/helpline-dialer.php', $callback + [
             'CallSid' => "leg-{$conference}-{$tracker}",
             'CallStatus' => $status,
             'From' => CLAIM_HELPLINE,
@@ -300,9 +320,22 @@ test('if the lock cannot be taken the volunteer is still dialed', function () {
 
 test('if the cache cannot hold claims calls route as before', function () {
     ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
-    Cache::partialMock()->shouldReceive('get')
-        ->with(VolunteerClaimService::claimsKey($this->serviceBodyId))
-        ->andThrow(new RuntimeException('cache is down'));
+    // A block store that can lock but cannot hold anything.
+    Cache::extend('claims-down', fn () => Cache::repository(new class extends ArrayStore {
+        public function get($key)
+        {
+            throw new RuntimeException('cache is down');
+        }
+
+        public function put($key, $value, $seconds)
+        {
+            throw new RuntimeException('cache is down');
+        }
+    }));
+    config([
+        'cache.stores.claims-down' => ['driver' => 'claims-down'],
+        'session.block_store' => 'claims-down',
+    ]);
 
     ($this->askForVolunteer)('first');
     ($this->askForVolunteer)('second');
@@ -349,6 +382,72 @@ test('the debug view skips volunteers another call has claimed', function () {
         ->and($config['options']['statusCallback'])->toContain('&tracker=2&');
 });
 
+test('claims and the lock live in the session block store, shared between web servers', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    config([
+        'cache.stores.shared' => ['driver' => 'array'],
+        'session.block_store' => 'shared',
+    ]);
+    // Another web server is choosing for this service body right now: this
+    // one waits for it (and then, as it never lets go, goes ahead).
+    Sleep::fake(syncWithCarbon: true);
+    Cache::store('shared')->lock(VolunteerClaimService::lockKey($this->serviceBodyId), 60)->acquire();
+    $before = now()->getTimestamp();
+
+    ($this->askForVolunteer)('first');
+
+    expect(now()->getTimestamp() - $before)->toBeGreaterThan(0)
+        ->and(Cache::store('shared')->get(VolunteerClaimService::claimsKey($this->serviceBodyId)))->toHaveCount(1)
+        ->and(Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId)))->toBeNull();
+});
+
+test('a leg releases the claim its own dial made, not another caller\'s claim on the same volunteer', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_LOOP_FOREVER);
+    // Volunteer 1 is the only one: looping forever, the second caller dials them too.
+    ConfigData::updateVolunteers($this->serviceBodyId, [claimVolunteer('One', CLAIM_V1)]);
+    ($this->askForVolunteer)('first');
+    ($this->askForVolunteer)('second');
+    expect($this->dialed)->toBe([CLAIM_V1, CLAIM_V1]);
+
+    $first = ($this->legCallback)(0);
+    $second = ($this->legCallback)(1);
+    expect($first['dial_id'])->not->toBe($second['dial_id']);
+
+    // The second caller's leg ends first. Only its claim goes: the first
+    // caller's leg is still ringing, with its claim.
+    $claims = app(VolunteerClaimService::class);
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE], $second['dial_id']);
+    $left = Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId));
+    expect(array_column($left, 'dial'))->toBe([$first['dial_id']]);
+
+    // A leg whose claim is gone already releases nothing else.
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE], $second['dial_id']);
+    expect(($this->claimed)())->toBe([CLAIM_V1]);
+
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE], $first['dial_id']);
+    expect(($this->claimed)())->toBe([]);
+});
+
+test('blasted legs carry their dial id to the noop callback', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::BLASTING);
+    ($this->askForVolunteer)('first');
+
+    $dialIds = array_map(fn (int $nth) => ($this->legCallback)($nth)['dial_id'] ?? null, array_keys($this->legCallbacks));
+    expect($dialIds)->toHaveCount(3)
+        ->and(array_unique($dialIds))->toHaveCount(1)
+        ->and($dialIds[0])->toBeString()->not->toBe('');
+});
+
+test('a claim made but not dialed is released even when the dial step fails', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    $this->participantsError = new RuntimeException('Twilio is down');
+    $this->withoutExceptionHandling();
+
+    expect(fn () => ($this->askForVolunteer)('first'))->toThrow(RuntimeException::class, 'Twilio is down');
+    expect($this->dialed)->toBe([])
+        ->and(($this->claimed)())->toBe([]);
+});
+
 test('a volunteer dialed twice holds two claims, and each leg releases one', function () {
     $claims = app(VolunteerClaimService::class);
     $claims->claim($this->serviceBodyId, [CLAIM_V1, CLAIM_V1], 20);
@@ -358,6 +457,16 @@ test('a volunteer dialed twice holds two claims, and each leg releases one', fun
 
     $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE]);
     expect(($this->claimed)())->toBe([]);
+});
+
+test('a leg from before dial ids releases the first claim on its number', function () {
+    $claims = app(VolunteerClaimService::class);
+    $claims->claim($this->serviceBodyId, [CLAIM_V1], 20, 'older');
+    $claims->claim($this->serviceBodyId, [CLAIM_V1], 20, 'newer');
+
+    $claims->legEnded($this->serviceBodyId, CLAIM_V1_E164, [CLAIM_HELPLINE]);
+
+    expect(array_column(Cache::get(VolunteerClaimService::claimsKey($this->serviceBodyId)), 'dial'))->toBe(['newer']);
 });
 
 test('claims belong to their service body', function () {

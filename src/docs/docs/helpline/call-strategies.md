@@ -31,11 +31,13 @@ If the list of calls can't be read (a Twilio error), Yap logs it and dials as if
 Twilio lists a volunteer's call as in progress only once they answer. So that two callers who ask for someone at the same moment don't both ring the same volunteer, Yap also counts a volunteer as busy from the moment it dials them:
 
 - Yap chooses one caller's volunteer at a time per service body, and claims the numbers it is about to dial.
-- A claim ends when that volunteer's leg ends (completed, busy, no-answer, failed or canceled), or at the latest **Call Timeout** plus 30 seconds after the dial.
+- A claim ends when the leg it was dialed on ends (completed, busy, no-answer, failed or canceled), or at the latest **Call Timeout** plus 30 seconds after the dial. Each leg ends only its own claim, so a volunteer two callers ended up ringing stays claimed until both legs end.
 - The second caller skips a claimed volunteer exactly as one already on a call, with the same fallbacks above.
 - With blasting, a second caller is left out of every number still ringing for the first. If all of them are, the second caller goes to voicemail.
 
-Claims are kept in Laravel's cache (the `file` cache by default). If the cache can't be used, Yap logs a warning and dials as before.
+Claims are kept per service body. A volunteer listed under two service bodies can still be rung by a caller of each at the same moment; once they answer either call, both service bodies skip them, because the in-progress check covers the whole Twilio account.
+
+Claims and their lock are kept in the same cache store as the call-session locks, `SESSION_BLOCK_STORE` (Laravel's default cache store, `file`, when it is unset). With several web servers that store must be shared, for example `SESSION_BLOCK_STORE=redis`, or two servers can each ring the same volunteer (see [Setup](../general/01-setup.md)). If the store can't be used, Yap logs a warning and dials as before.
 
 ## Call timeout
 

@@ -6,7 +6,9 @@ use App\Constants\SpecialPhoneNumber;
 use App\Constants\TwilioCallStatus;
 use App\Structures\Volunteer;
 use App\Utilities\PhoneNumbers;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -25,6 +27,14 @@ use Illuminate\Support\Facades\Log;
  * status, or until it expires: the call's timeout plus a grace period, so a
  * callback that never arrives frees the volunteer anyway. Once a volunteer
  * answers, Twilio's in-progress list takes over.
+ *
+ * Each dial gets an id, carried on its legs' status callback URL, so a leg
+ * releases the claim its own dial made and not another caller's claim on the
+ * same volunteer.
+ *
+ * The lock and the claims live in the session block store
+ * (SESSION_BLOCK_STORE, the default cache store when unset), the store that
+ * already has to be shared when several web servers answer one helpline.
  *
  * Everything here fails open: if the cache cannot lock or hold claims, calls
  * are routed as they were before, because routing must never stop a call.
@@ -62,7 +72,7 @@ class VolunteerClaimService
     {
         $lock = null;
         try {
-            $candidate = Cache::lock(self::lockKey($serviceBodyId), self::LOCK_SECONDS);
+            $candidate = $this->store()->getStore()->lock(self::lockKey($serviceBodyId), self::LOCK_SECONDS);
             $candidate->block(self::LOCK_WAIT_SECONDS);
             $lock = $candidate;
         } catch (\Throwable $e) {
@@ -97,14 +107,20 @@ class VolunteerClaimService
         return $numbers;
     }
 
+    /** A new id for one dial's claims, to put on its legs' status callbacks. */
+    public static function newDialId(): string
+    {
+        return Str::random(16);
+    }
+
     /**
-     * Claim $numbers for $seconds plus the grace period. A number claimed
-     * twice (every volunteer was busy and the strategy dials anyway) holds two
-     * claims, and each leg's final status releases one.
+     * Claim $numbers for $seconds plus the grace period, as dial $dialId. A
+     * number claimed twice (every volunteer was busy and the strategy dials
+     * anyway) holds two claims, and each leg's final status releases its own.
      *
      * @param list<string> $numbers
      */
-    public function claim(int|string $serviceBodyId, array $numbers, int $seconds): void
+    public function claim(int|string $serviceBodyId, array $numbers, int $seconds, ?string $dialId = null): void
     {
         if ($numbers === []) {
             return;
@@ -114,7 +130,7 @@ class VolunteerClaimService
             $until = now()->getTimestamp() + max(0, $seconds) + self::GRACE_SECONDS;
             $claims = $this->read($serviceBodyId);
             foreach ($numbers as $number) {
-                $claims[] = ['number' => $number, 'until' => $until];
+                $claims[] = ['number' => $number, 'until' => $until, 'dial' => $dialId];
             }
             $this->write($serviceBodyId, $claims);
         } catch (\Throwable $e) {
@@ -123,41 +139,43 @@ class VolunteerClaimService
     }
 
     /**
-     * Release one claim on each of $numbers, as yap claimed them: for a
-     * volunteer yap chose and then did not dial (the caller hung up). Takes
-     * the lock, as claim() runs under it.
+     * Release dial $dialId's claim on each of $numbers, as yap claimed them:
+     * for a volunteer yap chose and then did not dial (the caller hung up).
+     * Takes the lock, as claim() runs under it.
      *
      * @param list<string> $numbers
      */
-    public function release(int|string $serviceBodyId, array $numbers): void
+    public function release(int|string $serviceBodyId, array $numbers, ?string $dialId = null): void
     {
         if ($numbers === []) {
             return;
         }
 
-        $this->whileChoosing($serviceBodyId, function () use ($serviceBodyId, $numbers) {
+        $this->whileChoosing($serviceBodyId, function () use ($serviceBodyId, $numbers, $dialId) {
             foreach ($numbers as $number) {
-                $this->releaseCalled($serviceBodyId, $number, [], exact: true);
+                $this->releaseCalled($serviceBodyId, $number, [], $dialId, exact: true);
             }
         });
     }
 
     /**
-     * A volunteer leg ended: release one claim on the volunteer it called.
-     * $called is the number as Twilio reports it (E.164), and $homes the
-     * numbers the leg came from, so a volunteer typed in national format is
-     * compared in the country Twilio dialed them in (PhoneNumbers::same()).
-     * Takes the lock, as claim() runs under it.
+     * A volunteer leg ended: release the claim its dial ($dialId) made on the
+     * volunteer it called. $called is the number as Twilio reports it
+     * (E.164), and $homes the numbers the leg came from, so a volunteer typed
+     * in national format is compared in the country Twilio dialed them in
+     * (PhoneNumbers::same()). Without a dial id (a leg dialed before dial ids
+     * existed) the first claim on the number is released. Takes the lock, as
+     * claim() runs under it.
      *
      * @param iterable<string> $homes
      */
-    public function legEnded(int|string $serviceBodyId, ?string $called, iterable $homes = []): void
+    public function legEnded(int|string $serviceBodyId, ?string $called, iterable $homes = [], ?string $dialId = null): void
     {
         if ($called === null || $called === '') {
             return;
         }
 
-        $this->whileChoosing($serviceBodyId, fn () => $this->releaseCalled($serviceBodyId, $called, $homes));
+        $this->whileChoosing($serviceBodyId, fn () => $this->releaseCalled($serviceBodyId, $called, $homes, $dialId));
     }
 
     /**
@@ -188,11 +206,14 @@ class VolunteerClaimService
     }
 
     /** @param iterable<string> $homes */
-    private function releaseCalled(int|string $serviceBodyId, string $called, iterable $homes, bool $exact = false): void
+    private function releaseCalled(int|string $serviceBodyId, string $called, iterable $homes, ?string $dialId, bool $exact = false): void
     {
         try {
             $claims = $this->read($serviceBodyId);
             foreach ($claims as $index => $claim) {
+                if ($dialId !== null && $claim['dial'] !== $dialId) {
+                    continue;
+                }
                 $matches = $exact
                     ? $claim['number'] === $called
                     : PhoneNumbers::same($claim['number'], $called, $homes);
@@ -211,12 +232,12 @@ class VolunteerClaimService
     /**
      * The claims that have not expired.
      *
-     * @return list<array{number: string, until: int}>
+     * @return list<array{number: string, until: int, dial: ?string}>
      */
     private function read(int|string $serviceBodyId): array
     {
         try {
-            $stored = Cache::get(self::claimsKey($serviceBodyId));
+            $stored = $this->store()->get(self::claimsKey($serviceBodyId));
         } catch (\Throwable $e) {
             Log::warning("Could not read volunteer claims for service body {$serviceBodyId}, so none count: " . $e->getMessage());
             return [];
@@ -228,24 +249,39 @@ class VolunteerClaimService
 
         $now = now()->getTimestamp();
 
-        return array_values(array_filter(
-            $stored,
-            fn ($claim) => is_array($claim)
+        $claims = [];
+        foreach ($stored as $claim) {
+            if (is_array($claim)
                 && is_string($claim['number'] ?? null)
                 && is_int($claim['until'] ?? null)
-                && $claim['until'] > $now,
-        ));
+                && $claim['until'] > $now) {
+                $dial = $claim['dial'] ?? null;
+                $claims[] = ['number' => $claim['number'], 'until' => $claim['until'], 'dial' => is_string($dial) ? $dial : null];
+            }
+        }
+
+        return $claims;
     }
 
-    /** @param list<array{number: string, until: int}> $claims */
+    /** @param list<array{number: string, until: int, dial: ?string}> $claims */
     private function write(int|string $serviceBodyId, array $claims): void
     {
         if ($claims === []) {
-            Cache::forget(self::claimsKey($serviceBodyId));
+            $this->store()->forget(self::claimsKey($serviceBodyId));
             return;
         }
 
         $seconds = max(array_column($claims, 'until')) - now()->getTimestamp();
-        Cache::put(self::claimsKey($serviceBodyId), $claims, max(1, $seconds));
+        $this->store()->put(self::claimsKey($serviceBodyId), $claims, max(1, $seconds));
+    }
+
+    /**
+     * The session block store (SESSION_BLOCK_STORE), or the default cache
+     * store when it is unset: the store StartSession locks calls in, which
+     * multi-server installs already share.
+     */
+    private function store(): Repository
+    {
+        return Cache::store(config('session.block_store'));
     }
 }
