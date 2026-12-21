@@ -286,7 +286,7 @@ test('the fake account lists calls by status, as the busy-volunteer check reads 
     expect(array_map(fn ($call) => $call->sid, $inProgress))->toBe(['CAinprogress'])
         ->and($inProgress[0]->to)->toBe('+15555551301')
         ->and($twilio->client()->calls->read())->toHaveCount(3)
-        ->and($twilio->busyNumbers())->toEqualCanonicalizing(['+12125551212', '+15555551301'])
+        ->and($twilio->busyNumbers())->toBe(['+15555551301' => ['+12125551212'], '+12125551212' => ['+15555551301']])
         ->and($simulator->outbound('calls.read'))->not->toBe([]);
 });
 

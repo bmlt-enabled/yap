@@ -1170,7 +1170,9 @@ const R_SECOND_CALLER = '+15550000005';
  * answers; then the second presses 1 and yap, seeing volunteer 1 on a call,
  * dials volunteer 2 straight away (#1738). $dialsBusy is yap before #1738: it
  * dials volunteer 1 for the second caller too, finds it busy and rolls over.
- * $crossed puts the second caller on the first call's line as well.
+ * $crossed puts the second caller on the first call's line as well. As on
+ * Twilio, the menu hangs up on a caller who waits there without pressing a
+ * key (modelled as: while a volunteer accepts another call).
  */
 function concurrentCallersWorld(bool $crossed = false, bool $dialsBusy = false): FakeRehearsalWorld
 {
@@ -1181,14 +1183,28 @@ function concurrentCallersWorld(bool $crossed = false, bool $dialsBusy = false):
 
     $sids = [];
     $legs = [];
-    $world->onPlace(function (string $sid, string $from) use ($world, &$sids) {
+    $atMenu = [];
+    $world->onPlace(function (string $sid, string $from) use ($world, &$sids, &$atMenu) {
         $sids[$from] = $sid;
+        $atMenu[$sid] = true;
         $world->heard($sid, R_MENU);
     });
-    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$sids, &$legs, $crossed, $dialsBusy) {
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$sids, &$legs, &$atMenu, $crossed, $dialsBusy) {
+        if ($world->calls[$sid]->isOver()) {
+            return;
+        }
         $from = $world->calls[$sid]->from;
         $isCaller = in_array($from, [R_CALLER, R_SECOND_CALLER], true) && ($sids[$from] ?? null) === $sid;
-        if ($isCaller && str_contains($twiml, 'digits="1"') && $from === R_CALLER) {
+        if ($isCaller && str_contains($twiml, 'digits="1"')) {
+            unset($atMenu[$sid]);
+        }
+        if (!$isCaller && in_array($sid, $legs, true) && str_contains($twiml, 'digits="1"')) {
+            // A volunteer accepting takes long enough for the menu to time out on anyone still at it.
+            foreach (array_keys($atMenu) as $waiting) {
+                $world->setStatus($waiting, 'completed');
+            }
+            $atMenu = [];
+        } elseif ($isCaller && str_contains($twiml, 'digits="1"') && $from === R_CALLER) {
             $legs['man'] = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
             $world->heard($legs['man'], 'You have a call from the helpline, press 1 to accept.');
         } elseif ($isCaller && str_contains($twiml, 'digits="1"')) {
@@ -1243,9 +1259,8 @@ test('concurrent-callers: the first call reaches volunteer 1, the second skips i
     }
 
     expect($report)->toContain('### `concurrent-callers` — ✅ pass')
-        ->toContain('two callers rang the helpline at the same time')
         ->toContain('the first caller pressed 1; in linear order yap dialed volunteer 1')
-        ->toContain('yap skipped volunteer 1, already on the first call, without dialing it, and went straight to volunteer 2')
+        ->toContain('while the first call was live, a second caller rang the helpline and pressed 1: yap skipped volunteer 1, already on the first call, without dialing it, and went straight to volunteer 2')
         ->toContain('connected in two pairs that heard only each other: the first caller and volunteer 1, the second caller and volunteer 2')
         ->toContain('two conferences: 1006_1_1 (the first caller and volunteer 1) and 1006_2_2 (the second caller and volunteer 2)')
         ->toContain('the first caller hung up → yap ended volunteer 1\'s leg only; the second caller still heard volunteer 2')

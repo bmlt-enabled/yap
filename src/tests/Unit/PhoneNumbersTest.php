@@ -12,6 +12,27 @@ test('a configured number matches the E.164 number Twilio reports for it', funct
     'UK national format with trunk 0' => ['07700 900123', '+447700900123'],
     'UK with 00 international prefix' => ['0044 7700 900123', '+447700900123'],
     'surrounding spaces' => ['  +44 7700 900123 ', '+447700900123'],
+    'with an x extension' => ['555-111-0000 x12', '+15551110000'],
+    'with an ext. extension' => ['(555) 111-0000 ext. 12', '+15551110000'],
+    'with dial-pause digits' => ['+1 555 111 0000,,12', '+15551110000'],
+]);
+
+test('a national-format number matches in the country of the number at the other end of the call', function (string $configured, string $e164, array $homes) {
+    expect(PhoneNumbers::same($configured, $e164, $homes))->toBeTrue();
+})->with([
+    'US number, US caller' => ['(555) 111-0000', '+15551110000', ['+12125551212']],
+    'UK number, UK caller' => ['07700 900123', '+447700900123', ['+442071838750']],
+    'one of several other ends' => ['07700 900123', '+447700900123', ['+12125551212', '+442071838750']],
+    'no usable other end: any country' => ['(555) 111-0000', '+445551110000', ['client:volunteer', '0000000000']],
+    'with its country code, whatever the other end' => ['+44 7700 900123', '+447700900123', ['+12125551212']],
+]);
+
+test('a national-format number does not match the same digits in another country', function (string $configured, string $e164, array $homes) {
+    expect(PhoneNumbers::same($configured, $e164, $homes))->toBeFalse();
+})->with([
+    'US digits on a UK call' => ['(555) 111-0000', '+445551110000', ['+12125551212']],
+    'UK digits on a US call' => ['07700 900123', '+17700900123', ['+442071838750']],
+    'more digits in front than a country code' => ['111-0000', '+15551110000', []],
 ]);
 
 test('a configured number does not match a different phone', function (?string $configured, ?string $e164) {
@@ -27,9 +48,11 @@ test('a configured number does not match a different phone', function (?string $
 ]);
 
 test('isAnyOf finds a configured number among the numbers on calls', function () {
-    $busy = ['+12125551212', '+15551110001'];
+    $busy = ['+12125551212' => ['+15551110001'], '+15551110001' => ['+12125551212']];
 
     expect(PhoneNumbers::isAnyOf('(555) 111-0001', $busy))->toBeTrue()
         ->and(PhoneNumbers::isAnyOf('(555) 111-0002', $busy))->toBeFalse()
-        ->and(PhoneNumbers::isAnyOf('(555) 111-0001', []))->toBeFalse();
+        ->and(PhoneNumbers::isAnyOf('(555) 111-0001', []))->toBeFalse()
+        // The same digits after a UK country code, on a call with a US number: another phone.
+        ->and(PhoneNumbers::isAnyOf('(555) 111-0001', ['+445551110001' => ['+12125551212']]))->toBeFalse();
 });

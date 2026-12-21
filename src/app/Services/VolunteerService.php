@@ -118,7 +118,8 @@ class VolunteerService extends Service
      * next for $volunteer_routing_params.
      *
      * $busyNumbers, when given, returns the E.164 numbers already on one of
-     * yap's calls (TwilioService::busyNumbers()). It is asked at most once,
+     * yap's calls, each with the numbers at the other end of its calls
+     * (TwilioService::busyNumbers()). It is asked at most once,
      * and only when there is a volunteer to dial. A volunteer on one of those
      * numbers is skipped, and the next one the strategy picks is dialed
      * instead (#1738). The tracker in $volunteer_routing_params moves to the
@@ -127,7 +128,7 @@ class VolunteerService extends Service
      * blasting) go to voicemail, and the ones that loop forever dial as if
      * nobody were busy, so a caller is never stuck.
      *
-     * @param ?callable(): list<string> $busyNumbers
+     * @param ?callable(): array<string, list<string>> $busyNumbers
      */
     public function getHelplineVolunteer($volunteer_routing_params, ?callable $busyNumbers = null)
     {

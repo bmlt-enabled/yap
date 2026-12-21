@@ -110,9 +110,9 @@ beforeEach(function () {
         busyVolunteer('Three', BUSY_V3),
     ]);
 
-    // Picks the next volunteer with $busy as the numbers on calls.
+    // Picks the next volunteer with $busy as the numbers on calls, each on a call with the helpline.
     $this->pick = function (VolunteerRoutingParameters $params, array $busy) {
-        return app(VolunteerService::class)->getHelplineVolunteer($params, fn () => $busy);
+        return app(VolunteerService::class)->getHelplineVolunteer($params, fn () => array_fill_keys($busy, [BUSY_HELPLINE]));
     };
 });
 
@@ -196,7 +196,7 @@ test('the busy numbers are asked for once per dial step', function (int $algorit
 
     app(VolunteerService::class)->getHelplineVolunteer($params, function () use (&$asked) {
         $asked++;
-        return [BUSY_V1_E164, BUSY_V2_E164];
+        return [BUSY_V1_E164 => [BUSY_HELPLINE], BUSY_V2_E164 => [BUSY_HELPLINE]];
     });
 
     expect($asked)->toBe(1);
@@ -298,7 +298,7 @@ test('blasting: when everyone is busy the caller goes to voicemail', function ()
 |--------------------------------------------------------------------------
 */
 
-test('busy numbers are both ends of every in-progress call on the account', function () {
+test('busy numbers are both ends of every in-progress call on the account, each with who it is talking to', function () {
     $callList = mock('Twilio\Rest\Api\V2010\Account\CallList');
     $callList->shouldReceive('read')
         ->with(['status' => TwilioCallStatus::INPROGRESS])
@@ -310,8 +310,11 @@ test('busy numbers are both ends of every in-progress call on the account', func
         ]);
     $this->twilioClient->calls = $callList;
 
-    expect(app(TwilioService::class)->busyNumbers())
-        ->toEqualCanonicalizing([BUSY_V1_E164, BUSY_HELPLINE, BUSY_CALLER]);
+    expect(app(TwilioService::class)->busyNumbers())->toBe([
+        BUSY_V1_E164 => [BUSY_HELPLINE],
+        BUSY_HELPLINE => [BUSY_V1_E164, BUSY_CALLER],
+        BUSY_CALLER => [BUSY_HELPLINE],
+    ]);
 });
 
 test('busy numbers fail open: a failed lookup means nobody is busy', function () {
