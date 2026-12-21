@@ -7,7 +7,11 @@ use App\Constants\VolunteerGender;
 use App\Constants\VolunteerResponderOption;
 use App\Constants\VolunteerRoutingType;
 use App\Constants\VolunteerType;
+use App\Http\Controllers\CallFlowController;
 use App\Models\ConfigData;
+use App\Services\ChatSessionService;
+use App\Services\MeetingResultsService;
+use App\Services\RootServerService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
 use App\Services\VolunteerClaimService;
@@ -16,6 +20,7 @@ use App\Structures\Group;
 use App\Structures\ServiceBodyCallHandling;
 use App\Structures\VolunteerRoutingParameters;
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Tests\FakeTwilioHttpClient;
 use Twilio\Exceptions\RestException;
@@ -23,7 +28,7 @@ use Twilio\Exceptions\RestException;
 /**
  * bmlt-enabled/yap#1331: a helpline call texts and calls each volunteer once.
  * A volunteer on two overlapping shifts was in the dial list twice, and a
- * conference's first participant-join delivered twice started the dialer twice.
+ * dialer callback Twilio delivered twice was acted on twice.
  */
 
 const DUP_V1 = '(555) 111-1331';
@@ -34,12 +39,12 @@ const DUP_HELPLINE = '+12125551331';
 const DUP_CALLER = '+17775551331';
 
 /** A volunteer on shift all day, every day, $shiftsPerDay times over. */
-function dupVolunteer(string $name, string $phoneNumber, int $shiftsPerDay = 1, int $responder = VolunteerResponderOption::UNSPECIFIED): array
+function dupVolunteer(string $name, string $phoneNumber, int $shiftsPerDay = 1, int $responder = VolunteerResponderOption::UNSPECIFIED, string $type = VolunteerType::PHONE): array
 {
     $shifts = [];
     foreach (range(1, 7) as $day) {
         foreach (range(1, $shiftsPerDay) as $ignored) {
-            $shifts[] = ['day' => $day, 'tz' => 'America/New_York', 'start_time' => '12:00 AM', 'end_time' => '11:59 PM'];
+            $shifts[] = ['day' => $day, 'tz' => 'America/New_York', 'start_time' => '12:00 AM', 'end_time' => '11:59 PM', 'type' => $type];
         }
     }
 
@@ -76,7 +81,7 @@ beforeEach(function () {
         'httpClient' => new FakeTwilioHttpClient(),
     ])->makePartial();
     $twilioService = mock(TwilioService::class)->makePartial();
-    $settingsService = new SettingsService();
+    $settingsService = $this->settingsService = new SettingsService();
     app()->instance(SettingsService::class, $settingsService);
     app()->instance(TwilioService::class, $twilioService);
     $twilioService->shouldReceive('client')->withArgs([])->andReturn($this->twilioClient);
@@ -158,17 +163,18 @@ beforeEach(function () {
         'SequenceNumber' => 1,
     ]);
 
-    // The $nth leg yap dialed (from 0) rings out.
-    $this->legRingsOut = function (int $nth) {
+    // The $nth leg yap dialed (from 0) ends with $status, or rings out.
+    $this->legEnds = function (int $nth, string $status) {
         parse_str((string) parse_url($this->legCallbacks[$nth], PHP_URL_QUERY), $query);
-        $this->call('GET', '/helpline-dialer.php', $query + [
+        return $this->call('GET', '/helpline-dialer.php', $query + [
             'CallSid' => "leg-{$nth}",
-            'CallStatus' => TwilioCallStatus::NOANSWER,
+            'CallStatus' => $status,
             'From' => DUP_HELPLINE,
             'To' => $this->dialed[$nth],
             'Called' => $this->dialed[$nth],
-        ])->assertStatus(200);
+        ]);
     };
+    $this->legRingsOut = fn (int $nth) => ($this->legEnds)($nth, TwilioCallStatus::NOANSWER)->assertStatus(200);
 });
 
 /*
@@ -342,14 +348,135 @@ test('the dialer still starts when the cache cannot be used', function () {
     expect($this->dialed)->toBe([DUP_V1]);
 });
 
-test('a conference is forgotten after an hour, so the list does not grow', function () {
+test('a callback is forgotten after an hour, so the list does not grow', function () {
     $claims = app(VolunteerClaimService::class);
-    expect($claims->startDialing('1331', 'CF-old'))->toBeTrue()
-        ->and($claims->startDialing('1331', 'CF-old'))->toBeFalse();
+    expect($claims->actOnce('1331', 'leg:old'))->toBeTrue()
+        ->and($claims->actOnce('1331', 'leg:old'))->toBeFalse();
 
-    $this->travel(VolunteerClaimService::STARTED_SECONDS + 1)->seconds();
-    expect($claims->startDialing('1331', 'CF-new'))->toBeTrue()
-        ->and(array_keys(Cache::store(config('session.block_store'))->get(VolunteerClaimService::startedKey('1331'))))->toBe(['CF-new']);
+    $this->travel(VolunteerClaimService::SEEN_SECONDS + 1)->seconds();
+    expect($claims->actOnce('1331', 'leg:new'))->toBeTrue()
+        ->and(array_keys(Cache::store(config('session.block_store'))->get(VolunteerClaimService::seenKey('1331'))))->toBe(['leg:new']);
+});
+
+/*
+|--------------------------------------------------------------------------
+| A volunteer leg's final status delivered twice
+|--------------------------------------------------------------------------
+*/
+
+test('a leg\'s final status delivered twice moves on to the next volunteer once', function (int $algorithm, string $status) {
+    ($this->seedCallHandling)($algorithm);
+    ($this->seedVolunteers)([dupVolunteer('One', DUP_V1), dupVolunteer('Two', DUP_V2)]);
+    ($this->callerJoins)()->assertStatus(200);
+
+    ($this->legEnds)(0, $status)->assertStatus(200);
+    ($this->legEnds)(0, $status)->assertStatus(200);
+
+    expect($this->dialed)->toBe([DUP_V1, DUP_V2])
+        ->and($this->texted)->toBe([DUP_V1, DUP_V2])
+        ->and($this->voicemails)->toBe(0);
+
+    // The next leg's own final status still counts.
+    ($this->legEnds)(1, $status)->assertStatus(200);
+    expect(count($this->dialed) + $this->voicemails)->toBe(3);
+})->with([
+    'linear, then voicemail' => CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL,
+    'linear, loop forever' => CycleAlgorithm::LINEAR_LOOP_FOREVER,
+])->with([TwilioCallStatus::NOANSWER, TwilioCallStatus::BUSY, TwilioCallStatus::FAILED, TwilioCallStatus::COMPLETED]);
+
+test('blasting: a no-answer delivered twice counts once, so the caller waits for whoever still rings', function () {
+    ($this->seedCallHandling)(CycleAlgorithm::BLASTING);
+    ($this->seedVolunteers)([dupVolunteer('One', DUP_V1), dupVolunteer('Two', DUP_V2)]);
+    ($this->callerJoins)()->assertStatus(200);
+
+    ($this->legRingsOut)(0);
+    ($this->legRingsOut)(0);
+    expect($this->voicemails)->toBe(0);
+
+    ($this->legRingsOut)(1);
+    ($this->legRingsOut)(1);
+    expect($this->voicemails)->toBe(1);
+});
+
+test('a leg\'s final status that failed before reaching anyone is acted on when repeated', function (int $algorithm, string $error) {
+    ($this->seedCallHandling)($algorithm);
+    ($this->seedVolunteers)([dupVolunteer('One', DUP_V1)]);
+    ($this->callerJoins)()->assertStatus(200);
+
+    $this->$error = new RestException('[HTTP 503] Service unavailable', 503, 503);
+    ($this->legEnds)(0, TwilioCallStatus::NOANSWER)->assertStatus(500);
+    expect($this->voicemails)->toBe(0);
+
+    $this->$error = null;
+    ($this->legRingsOut)(0);
+    expect($this->voicemails)->toBe(1);
+})->with([
+    'linear' => [CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL, 'participantsError'],
+    'blasting' => [CycleAlgorithm::BLASTING, 'callerFetchError'],
+]);
+
+/*
+|--------------------------------------------------------------------------
+| SMS, web chat and voicemail texts
+|--------------------------------------------------------------------------
+|
+| Each says which number it texts from, so a number typed in national format
+| is compared in that country: +52 555 111 1331 is not (555) 111-1331.
+*/
+
+test('SMS routing and web chat text each volunteer once, and nobody in another country is dropped', function (Closure $request) {
+    $callHandling = new ServiceBodyCallHandling();
+    $callHandling->volunteer_routing = VolunteerRoutingType::VOLUNTEERS_AND_SMS;
+    $callHandling->service_body_id = $this->serviceBodyId;
+    $callHandling->sms_strategy = CycleAlgorithm::BLASTING;
+    ConfigData::createServiceBodyCallHandling($this->serviceBodyId, $callHandling);
+    ($this->seedVolunteers)([
+        dupVolunteer('One', DUP_V1, shiftsPerDay: 2, type: VolunteerType::SMS),
+        dupVolunteer('One', DUP_V1_E164, type: VolunteerType::SMS),
+        dupVolunteer('Two', '+52 555 111 1331', type: VolunteerType::SMS),
+    ]);
+    $meetingResults = mock(MeetingResultsService::class)->makePartial();
+    $meetingResults->shouldReceive('getServiceBodyCoverage')->andReturn((object) ['id' => $this->serviceBodyId, 'name' => 'Area']);
+    app()->instance(MeetingResultsService::class, $meetingResults);
+
+    $request->call($this);
+
+    expect(array_values(array_diff($this->texted, [DUP_CALLER])))->toBe([DUP_V1, '+52 555 111 1331']);
+})->with([
+    'SMS routing' => [function () {
+        app(CallFlowController::class)->helplineSms(new Request(['From' => DUP_CALLER, 'To' => DUP_HELPLINE]), 1.0, 1.0);
+    }],
+    'web chat' => [function () {
+        $this->settingsService->set('twilio_number', DUP_HELPLINE);
+        expect(app(ChatSessionService::class)->createSession('client', 1.0, 1.0, 'Somewhere', 'hello')['success'])->toBeTrue();
+    }],
+]);
+
+test('a responder who is also a primary contact gets one voicemail text', function () {
+    $callHandling = new ServiceBodyCallHandling();
+    $callHandling->volunteer_routing = VolunteerRoutingType::VOLUNTEERS;
+    $callHandling->service_body_id = $this->serviceBodyId;
+    $callHandling->primary_contact = DUP_V1_E164 . ',' . DUP_V3;
+    ConfigData::createServiceBodyCallHandling($this->serviceBodyId, $callHandling);
+    ($this->seedVolunteers)([
+        dupVolunteer('One', DUP_V1, responder: VolunteerResponderOption::ENABLED),
+        dupVolunteer('Two', DUP_V2, responder: VolunteerResponderOption::ENABLED),
+    ]);
+    $params = dupRoutingParameters($this->serviceBodyId, CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL);
+    $params->dialed_from = DUP_HELPLINE;
+    session()->put('volunteer_routing_parameters', $params);
+    $rootServer = mock(RootServerService::class)->makePartial();
+    $rootServer->shouldReceive('getServiceBody')->andReturn((object) ['name' => 'Area']);
+    app()->instance(RootServerService::class, $rootServer);
+
+    $this->call('GET', '/voicemail-complete.php', [
+        'CallSid' => 'caller',
+        'caller_id' => DUP_HELPLINE,
+        'caller_number' => DUP_CALLER,
+        'RecordingUrl' => 'https://example.org/recording',
+    ])->assertStatus(200);
+
+    expect($this->texted)->toBe([DUP_V1_E164, DUP_V3, DUP_V2]);
 });
 
 /*

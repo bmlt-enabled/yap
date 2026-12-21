@@ -124,14 +124,20 @@ class TwilioService extends Service
             $masterCallSid = session()->get('master_callersid');
             $voicemailUrl = session()->get('voicemail_url');
 
-            if ($this->client()->calls($masterCallSid)->fetch()->status === TwilioCallStatus::INPROGRESS) {
-                Log::debug("Call blasting no answer, calling voicemail.");
-                $this->client()->calls($masterCallSid)->update([
-                    "method" => "GET",
-                    "url" => $voicemailUrl,
-                ]);
-            } else {
-                Log::debug("Caller hung up before we could send to voicemail.");
+            try {
+                if ($this->client()->calls($masterCallSid)->fetch()->status === TwilioCallStatus::INPROGRESS) {
+                    Log::debug("Call blasting no answer, calling voicemail.");
+                    $this->client()->calls($masterCallSid)->update([
+                        "method" => "GET",
+                        "url" => $voicemailUrl,
+                    ]);
+                } else {
+                    Log::debug("Caller hung up before we could send to voicemail.");
+                }
+            } catch (\Throwable $e) {
+                // Not counted, so if Twilio repeats the callback it can try again.
+                session()->put('no_answer_count', $noAnswerCount - 1);
+                throw $e;
             }
         }
     }

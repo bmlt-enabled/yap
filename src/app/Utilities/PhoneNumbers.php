@@ -15,6 +15,9 @@ class PhoneNumbers
     /** E.164 country codes are one to three digits. */
     private const MAX_COUNTRY_CODE_DIGITS = 3;
 
+    /** The country code an E.164 number starts with: the one- and two-digit codes, else three digits. */
+    private const COUNTRY_CODE = '/^(?:[17]|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|[2-9]\d{2})/';
+
     /**
      * Whether $configured and the E.164 number $e164 are the same phone.
      *
@@ -130,12 +133,38 @@ class PhoneNumbers
         if ($aNumber === '' || $bNumber === '') {
             return false;
         }
-        if ($aNumber === $bNumber && $aInternational === $bInternational) {
-            return true;
+        if ($aNumber === $bNumber) {
+            // The same digits with a "+" and without: the one without is only
+            // the same phone if it starts with the country code it is dialed
+            // in. "(475) 234-5678" on a US helpline is not "+47 52 34 56 78".
+            return $aInternational === $bInternational || self::startsWithHomeCountry($aNumber, $homes);
         }
 
         return (!$aInternational && self::same($aNumber, '+' . $bNumber, $homes))
             || (!$bInternational && self::same($bNumber, '+' . $aNumber, $homes));
+    }
+
+    /**
+     * Whether $digits start with the country code of one of $homes, or there
+     * is no usable home to tell by.
+     *
+     * @param iterable<string> $homes
+     */
+    private static function startsWithHomeCountry(string $digits, iterable $homes): bool
+    {
+        $known = false;
+        foreach ($homes as $home) {
+            $home = self::digits((string) $home);
+            if (preg_match(self::COUNTRY_CODE, $home, $match) !== 1) {
+                continue;
+            }
+            $known = true;
+            if (str_starts_with($digits, $match[0])) {
+                return true;
+            }
+        }
+
+        return !$known;
     }
 
     /**

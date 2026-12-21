@@ -20,7 +20,7 @@ For a video walkthrough, see [Call Blasting and other Call Strategies Explained]
 
 ## Volunteers listed more than once
 
-Yap calls and texts a volunteer once per step, even if they are on shift more than once right now: on two overlapping shifts, or listed on their own and also in a [volunteer group](./volunteer-groups). Numbers are compared ignoring formatting, so `(555) 111-2222` and `+15551112222` count as one volunteer. The first entry in the list decides their place in the order. This applies to every call strategy, to SMS volunteer routing, and to the texts responders get about a voicemail.
+Yap calls and texts a volunteer once per step, even if they are on shift more than once right now: on two overlapping shifts, or listed on their own and also in a [volunteer group](./volunteer-groups). Numbers are compared ignoring formatting, so `(555) 111-2222` and `+15551112222` count as one volunteer. The first entry in the list decides their place in the order. This applies to every call strategy, to SMS volunteer routing, and to the texts about a voicemail: a responder who is also a primary contact gets one.
 
 ## Volunteers already on a call
 
