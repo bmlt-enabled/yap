@@ -1166,12 +1166,15 @@ test('--geocoding-rows runs the rows that geocode, along with any scenario given
 const R_SECOND_CALLER = '+15550000005';
 
 /**
- * A world with the fifth number in which both callers press 1 at once and yap
- * dials volunteer 1 for each: one call reaches volunteer 1, the other finds it
- * busy and rolls over to volunteer 2. $crossed puts the second caller on the
- * first call's line as well.
+ * A world with the fifth number. The first caller presses 1 and volunteer 1
+ * answers; then the second presses 1 and yap, seeing volunteer 1 on a call,
+ * dials volunteer 2 straight away (#1738). $dialsBusy is yap before #1738: it
+ * dials volunteer 1 for the second caller too, finds it busy and rolls over.
+ * $crossed puts the second caller on the first call's line as well. As on
+ * Twilio, the menu hangs up on a caller who waits there without pressing a
+ * key (modelled as: while a volunteer accepts another call).
  */
-function concurrentCallersWorld(bool $crossed = false): FakeRehearsalWorld
+function concurrentCallersWorld(bool $crossed = false, bool $dialsBusy = false): FakeRehearsalWorld
 {
     putenv('REHEARSAL_SECOND_CALLER_NUMBER=' . R_SECOND_CALLER);
     $world = new FakeRehearsalWorld([R_HELPLINE, R_CALLER, R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN, R_SECOND_CALLER, '+15559999999']);
@@ -1180,22 +1183,36 @@ function concurrentCallersWorld(bool $crossed = false): FakeRehearsalWorld
 
     $sids = [];
     $legs = [];
-    $pressed = 0;
-    $world->onPlace(function (string $sid, string $from) use ($world, &$sids) {
+    $atMenu = [];
+    $world->onPlace(function (string $sid, string $from) use ($world, &$sids, &$atMenu) {
         $sids[$from] = $sid;
+        $atMenu[$sid] = true;
         $world->heard($sid, R_MENU);
     });
-    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$sids, &$legs, &$pressed, $crossed) {
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$sids, &$legs, &$atMenu, $crossed, $dialsBusy) {
+        if ($world->calls[$sid]->isOver()) {
+            return;
+        }
         $from = $world->calls[$sid]->from;
         $isCaller = in_array($from, [R_CALLER, R_SECOND_CALLER], true) && ($sids[$from] ?? null) === $sid;
-        if ($isCaller && str_contains($twiml, 'digits="1"') && ++$pressed === 2) {
-            // Volunteer 1 answers the first; the second finds it busy and rolls over.
-            $legs['man'] = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
-            $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
-            $legs['woman'] = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
-            foreach ($legs as $leg) {
-                $world->heard($leg, 'You have a call from the helpline, press 1 to accept.');
+        if ($isCaller && str_contains($twiml, 'digits="1"')) {
+            unset($atMenu[$sid]);
+        }
+        if (!$isCaller && in_array($sid, $legs, true) && str_contains($twiml, 'digits="1"')) {
+            // A volunteer accepting takes long enough for the menu to time out on anyone still at it.
+            foreach (array_keys($atMenu) as $waiting) {
+                $world->setStatus($waiting, 'completed');
             }
+            $atMenu = [];
+        } elseif ($isCaller && str_contains($twiml, 'digits="1"') && $from === R_CALLER) {
+            $legs['man'] = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
+            $world->heard($legs['man'], 'You have a call from the helpline, press 1 to accept.');
+        } elseif ($isCaller && str_contains($twiml, 'digits="1"')) {
+            if ($dialsBusy) {
+                $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            }
+            $legs['woman'] = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+            $world->heard($legs['woman'], 'You have a call from the helpline, press 1 to accept.');
             $inbound = fn (string $caller) => array_values(array_filter($world->calls, fn ($c) => $c->from === $caller && $c->direction === 'inbound'))[0];
             $world->conferences = [
                 'CF1' => ['name' => '1006_1_1', 'numbers' => [R_CALLER, R_VOLUNTEER_MAN]],
@@ -1232,7 +1249,7 @@ function concurrentCallersWorld(bool $crossed = false): FakeRehearsalWorld
     return $world;
 }
 
-test('concurrent-callers: one call reaches volunteer 1, the other rolls over to volunteer 2, and the two stay apart', function () {
+test('concurrent-callers: the first call reaches volunteer 1, the second skips it and goes straight to volunteer 2, and the two stay apart', function () {
     fakeStaging();
     try {
         $world = concurrentCallersWorld();
@@ -1242,8 +1259,8 @@ test('concurrent-callers: one call reaches volunteer 1, the other rolls over to 
     }
 
     expect($report)->toContain('### `concurrent-callers` — ✅ pass')
-        ->toContain('two callers rang the helpline at the same time')
-        ->toContain('volunteer 1 answered one call and was busy for the other')
+        ->toContain('the first caller pressed 1; in linear order yap dialed volunteer 1')
+        ->toContain('while the first call was live, a second caller rang the helpline and pressed 1: yap skipped volunteer 1, already on the first call, without dialing it, and went straight to volunteer 2')
         ->toContain('connected in two pairs that heard only each other: the first caller and volunteer 1, the second caller and volunteer 2')
         ->toContain('two conferences: 1006_1_1 (the first caller and volunteer 1) and 1006_2_2 (the second caller and volunteer 2)')
         ->toContain('the first caller hung up → yap ended volunteer 1\'s leg only; the second caller still heard volunteer 2')
@@ -1270,6 +1287,19 @@ test('concurrent-callers: a volunteer who hears both callers fails the row: the 
 
     expect($report)->toContain('### `concurrent-callers` — ❌ fail')
         ->toContain('Volunteer 1 heard both callers: the two calls are on one line');
+});
+
+test('concurrent-callers: yap dialing volunteer 1 while it is on the first call fails the row, though the call rolls over', function () {
+    fakeStaging();
+    try {
+        concurrentCallersWorld(dialsBusy: true);
+        $report = rehearseScenario('concurrent-callers');
+    } finally {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+    }
+
+    expect($report)->toContain('### `concurrent-callers` — ❌ fail')
+        ->toContain('Volunteer 1 was already on the first call, but yap dialed it for the second caller as well');
 });
 
 test('concurrent-callers: without a fifth number the row is skipped, and the run is not a pass', function () {

@@ -11,6 +11,7 @@ use App\Models\ConfigData;
 use App\Structures\Volunteer;
 use App\Structures\VolunteerInfo;
 use App\Structures\VolunteerReportInfo;
+use App\Utilities\PhoneNumbers;
 use App\Utilities\VolunteerRoutingHelpers;
 use App\Utilities\VolunteerScheduleHelpers;
 use DateTime;
@@ -112,23 +113,61 @@ class VolunteerService extends Service
         }
     }
 
-    public function getHelplineVolunteer($volunteer_routing_params)
+    /**
+     * The volunteer (or, when blasting, the comma-separated volunteers) to dial
+     * next for $volunteer_routing_params.
+     *
+     * $busyNumbers, when given, returns the E.164 numbers already on one of
+     * yap's calls, each with the numbers at the other end of its calls
+     * (TwilioService::busyNumbers()). It is asked at most once,
+     * and only when there is a volunteer to dial. A volunteer on one of those
+     * numbers is skipped, and the next one the strategy picks is dialed
+     * instead (#1738). The tracker in $volunteer_routing_params moves to the
+     * volunteer picked, so the next step carries on after the ones skipped.
+     * When every volunteer is busy, the strategies that end in voicemail (and
+     * blasting) go to voicemail, and the ones that loop forever dial as if
+     * nobody were busy, so a caller is never stuck.
+     *
+     * @param ?callable(): array<string, list<string>> $busyNumbers
+     */
+    public function getHelplineVolunteer($volunteer_routing_params, ?callable $busyNumbers = null)
     {
         try {
             $volunteers = $this->getHelplineVolunteersActiveNow($volunteer_routing_params);
             Log::debug("getHelplineVolunteer():: activeVolunteers: " . var_export($volunteers, true));
             if (isset($volunteers) && count($volunteers) > 0) {
-                if ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL) {
-                    if ($volunteer_routing_params->tracker > count($volunteers) - 1) {
-                        return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
+                // Asked once, and only if a volunteer is about to be dialed.
+                $busy = null;
+                $isBusy = function ($volunteer) use (&$busy, $busyNumbers): bool {
+                    $busy ??= $busyNumbers === null ? [] : $busyNumbers();
+                    if (PhoneNumbers::isAnyOf($volunteer->contact, $busy)) {
+                        Log::info("Skipping volunteer {$volunteer->contact}: already on a call");
+                        return true;
                     }
 
-                    return new Volunteer($volunteers[$volunteer_routing_params->tracker]->contact, $volunteers[$volunteer_routing_params->tracker]);
+                    return false;
+                };
+                $tracker = intval($volunteer_routing_params->tracker);
+
+                if ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::LINEAR_CYCLE_AND_VOICEMAIL) {
+                    return $this->nextInOrder($volunteers, $volunteer_routing_params, $isBusy);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::LINEAR_LOOP_FOREVER) {
-                    $volunteer = $volunteers[$volunteer_routing_params->tracker % count($volunteers)];
+                    $count = count($volunteers);
+                    for ($step = $tracker; $step < $tracker + $count; $step++) {
+                        if (!$isBusy($volunteers[$step % $count])) {
+                            $volunteer_routing_params->tracker = $step;
+                            $volunteer = $volunteers[$step % $count];
+                            return new Volunteer($volunteer->contact, $volunteer);
+                        }
+                    }
+
+                    // Everyone is busy: dial as if nobody were, so the caller is never stuck.
+                    $volunteer = $volunteers[$tracker % $count];
                     return new Volunteer($volunteer->contact, $volunteer);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::RANDOM_LOOP_FOREVER) {
-                    $volunteer = $volunteers[rand(0, count($volunteers) - 1)];
+                    $free = array_values(array_filter($volunteers, fn ($volunteer) => !$isBusy($volunteer)));
+                    $pool = count($free) > 0 ? $free : $volunteers;
+                    $volunteer = $pool[rand(0, count($pool) - 1)];
                     return new Volunteer($volunteer->contact, $volunteer);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::RANDOM_CYCLE_AND_VOICEMAIL) {
                     if (!session()->has('volunteers_randomized')) {
@@ -136,18 +175,19 @@ class VolunteerService extends Service
                         session()->put('volunteers_randomized', $volunteers);
                     }
 
-                    $volunteers = session()->get('volunteers_randomized');
-
-                    if ($volunteer_routing_params->tracker > count($volunteers) - 1) {
-                        return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
-                    }
-
-                    return new Volunteer($volunteers[$volunteer_routing_params->tracker]->contact, $volunteers[$volunteer_routing_params->tracker]);
+                    return $this->nextInOrder(session()->get('volunteers_randomized'), $volunteer_routing_params, $isBusy);
                 } elseif ($volunteer_routing_params->cycle_algorithm == CycleAlgorithm::BLASTING) {
                     $volunteers_numbers = [];
 
                     foreach ($volunteers as $volunteer) {
-                        $volunteers_numbers[] = $volunteer->contact;
+                        if (!$isBusy($volunteer)) {
+                            $volunteers_numbers[] = $volunteer->contact;
+                        }
+                    }
+
+                    // Everyone is busy: the same as nobody answering the blast.
+                    if (count($volunteers_numbers) == 0) {
+                        return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
                     }
 
                     return new Volunteer(join(",", $volunteers_numbers));
@@ -158,6 +198,22 @@ class VolunteerService extends Service
         } catch (NoVolunteersException $nve) {
             return new Volunteer(SpecialPhoneNumber::UNKNOWN);
         }
+    }
+
+    /**
+     * The first volunteer from the tracker on who is not busy, once through
+     * $volunteers, then voicemail. Moves the tracker to the volunteer picked.
+     */
+    private function nextInOrder(array $volunteers, $volunteer_routing_params, callable $isBusy): Volunteer
+    {
+        for ($index = intval($volunteer_routing_params->tracker); $index < count($volunteers); $index++) {
+            if (!$isBusy($volunteers[$index])) {
+                $volunteer_routing_params->tracker = $index;
+                return new Volunteer($volunteers[$index]->contact, $volunteers[$index]);
+            }
+        }
+
+        return new Volunteer(SpecialPhoneNumber::VOICE_MAIL);
     }
 
     public function getAllVolunteersList($volunteers): array

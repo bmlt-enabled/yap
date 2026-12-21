@@ -13,18 +13,24 @@ use App\Rehearsal\Telephony\CallInfo;
 use App\Rehearsal\Transcript;
 
 /**
- * Two callers ring the helpline at the same moment, and both press 1 for
- * someone to talk to. In linear order yap dials volunteer 1 for each call.
- * Volunteer 1 is one phone (the robot's one-line behaviour): it answers one
- * call and is busy for the other, which has to roll over to volunteer 2 while
- * the first call is live. Then each caller and each volunteer says a word of
- * its own. Each pair must hear each other and nothing of the other pair, in
- * two separate conferences, and ending one call must leave the other
- * connected.
+ * Two callers on the helpline at once, with linear order. The first presses
+ * 1 and volunteer 1 answers; while that call is live a second caller rings
+ * and presses 1. (The second caller can't wait at the menu meanwhile: it
+ * hangs up on a caller who presses nothing within 10 seconds.) yap lists the
+ * account's in-progress calls before it dials, sees volunteer 1 is already on
+ * a call, and skips it (#1738): volunteer 1 must not be dialed at all, and
+ * the second call goes straight to volunteer 2. Then
+ * each caller and each volunteer says a word of its own. Each pair must hear
+ * each other and nothing of the other pair, in two separate conferences, and
+ * ending one call must leave the other connected.
+ *
+ * Both volunteers are still one phone each (the robot's one-line behaviour):
+ * if yap did dial volunteer 1 again, it would find it busy and roll over, so
+ * the second caller still reaches someone, but the row fails.
  *
  * This is the row where two calls' webhooks overlap. yap keeps a call's
  * routing state in its session (#1728), so a mix-up between two calls shows
- * up here as a wrong rollover, a crossed line or a shared conference.
+ * up here as a wrong volunteer, a crossed line or a shared conference.
  */
 class ConcurrentCallersRehearsal extends BaseRehearsalScenario
 {
@@ -40,8 +46,8 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
 
     private const VOLUNTEERS = ['volunteerMale' => 'volunteer 1', 'volunteerFemale' => 'volunteer 2'];
 
-    /** Seconds for both volunteers to answer: volunteer 2 is only dialed after volunteer 1 was busy. */
-    private const ANSWER_TIMEOUT = 120;
+    /** Seconds for a volunteer to answer once a caller pressed 1. */
+    private const ANSWER_TIMEOUT = 90;
 
     /** Seconds for a word to be heard across a conference. */
     private const HEAR_TIMEOUT = 45;
@@ -56,7 +62,7 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
 
     public function description(): string
     {
-        return 'Call: two callers at once; volunteer 1 takes one call and is busy for the other, which rolls over to volunteer 2; the two calls stay separate';
+        return 'Call: two callers at once; volunteer 1 takes the first call, and yap skips it for a second caller without dialing it, going straight to volunteer 2; the two calls stay separate';
     }
 
     public function skipReason(Rehearsal $rehearsal): ?string
@@ -73,43 +79,28 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         $rehearsal->pointRobot('volunteerFemale', 'one-line');
         $rehearsal->pointHelpline(['override_service_body_id' => $rehearsal->config->serviceBodyId] + $rehearsal->config->locationOverrides());
 
-        $mark = $rehearsal->mark();
-        $callers = [
-            'caller' => $rehearsal->callHelpline(),
-            'secondCaller' => $rehearsal->callHelpline(from: $rehearsal->config->secondCaller, party: 'secondCaller'),
-        ];
-        foreach ($callers as $role => $call) {
-            $outcome->evidence(self::CALLERS[$role] . ' call', $call->sid);
-        }
-        foreach ($callers as $call) {
-            $call->waitHeard(self::MENU);
-        }
-        foreach ($callers as $call) {
-            $call->press('1'); // someone to talk to
-        }
-        $outcome->check('two callers rang the helpline at the same time, and both pressed 1 for someone to talk to');
-
-        $answered = $this->waitForBothVolunteers($rehearsal, $mark);
-        $busy = $this->expectRollover($rehearsal, $outcome, $mark, $answered);
-
+        /** @var array<string, LiveCall> $callers */
+        $callers = [];
         /** @var array<string, LiveCall> $legs */
         $legs = [];
-        foreach ($answered as $role => $call) {
-            $this->expectCalledFromHelpline($rehearsal, $call);
-            $legs[$role] = $rehearsal->robotLeg($call);
-            $outcome->evidence(self::VOLUNTEERS[$role] . ' leg', $call->callSid);
-        }
-        foreach ($legs as $leg) {
-            $leg->waitHeard(self::VOLUNTEER_PROMPT);
-        }
-        foreach ($legs as $leg) {
-            $leg->press('1');
-        }
-        $outcome->check(sprintf(
-            'volunteer 1 answered one call and was busy for the other (%s); that call rolled over to volunteer 2, who answered %.0fs later. Both heard the prompt and pressed 1',
-            $busy->callSid,
-            self::secondsBetween($busy, $answered['volunteerFemale']),
-        ));
+
+        $mark = $rehearsal->mark();
+        $callers['caller'] = $this->reachMenu($rehearsal, $outcome, $rehearsal->callHelpline());
+        $callers['caller']->press('1'); // someone to talk to
+        $first = $this->waitForAnswer($rehearsal, 'volunteerMale', $mark);
+        $legs['volunteerMale'] = $this->accept($rehearsal, $outcome, $first);
+        $outcome->check('the first caller pressed 1; in linear order yap dialed volunteer 1, who answered, heard the prompt and pressed 1');
+
+        // Volunteer 1 is now on a call: the second caller must not reach it.
+        // The second caller dials in only now, because the menu hangs up on a
+        // caller who presses nothing within 10 seconds.
+        $second = $rehearsal->mark();
+        $callers['secondCaller'] = $this->reachMenu($rehearsal, $outcome, $rehearsal->callHelpline(from: $rehearsal->config->secondCaller, party: 'secondCaller'));
+        $callers['secondCaller']->press('1');
+        $answered = $this->waitForAnswer($rehearsal, 'volunteerFemale', $second);
+        $this->expectSkipped($rehearsal, $second);
+        $legs['volunteerFemale'] = $this->accept($rehearsal, $outcome, $answered);
+        $outcome->check('while the first call was live, a second caller rang the helpline and pressed 1: yap skipped volunteer 1, already on the first call, without dialing it, and went straight to volunteer 2, who answered, heard the prompt and pressed 1');
 
         $pairs = $this->whoHearsWhom($rehearsal, $callers, $legs);
         $outcome->check(sprintf(
@@ -127,54 +118,59 @@ class ConcurrentCallersRehearsal extends BaseRehearsalScenario
         $rehearsal->cleanUp();
     }
 
-    /**
-     * The call each volunteer answered (the robot said listen, not busy).
-     *
-     * @return array{volunteerMale: RobotEvent, volunteerFemale: RobotEvent}
-     */
-    private function waitForBothVolunteers(Rehearsal $rehearsal, int $mark): array
+    /** A caller rang the helpline and heard the menu. */
+    private function reachMenu(Rehearsal $rehearsal, Outcome $outcome, LiveCall $call): LiveCall
     {
-        return $rehearsal->waitFor('both volunteers to answer a call', self::ANSWER_TIMEOUT, function () use ($rehearsal, $mark) {
+        $outcome->evidence(self::CALLERS[$call->party] . ' call', $call->sid);
+        $call->waitHeard(self::MENU);
+
+        return $call;
+    }
+
+    /** The call $volunteer answered after $after (the robot said listen, not busy). */
+    private function waitForAnswer(Rehearsal $rehearsal, string $volunteer, int $after): RobotEvent
+    {
+        return $rehearsal->waitFor(self::VOLUNTEERS[$volunteer] . ' to answer a call', self::ANSWER_TIMEOUT, function () use ($rehearsal, $volunteer, $after) {
             $rehearsal->refresh();
-            $legs = [];
-            foreach (array_keys(self::VOLUNTEERS) as $role) {
-                foreach ($rehearsal->robotCalls($role, $mark) as $call) {
-                    if ($call->behaviour === 'listen') {
-                        $legs[$role] = $call;
-                        break;
-                    }
+            foreach ($rehearsal->robotCalls($volunteer, $after) as $call) {
+                if ($call->behaviour === 'listen') {
+                    return $call;
                 }
             }
 
-            return count($legs) === 2 ? $legs : null;
-        }, fn () => $rehearsal->robotSummary($mark));
+            return null;
+        }, fn () => $rehearsal->robotSummary($after));
+    }
+
+    /** The volunteer leg came from the helpline: hear the prompt and press 1 to join. */
+    private function accept(Rehearsal $rehearsal, Outcome $outcome, RobotEvent $call): LiveCall
+    {
+        $this->expectCalledFromHelpline($rehearsal, $call);
+        $leg = $rehearsal->robotLeg($call);
+        $outcome->evidence(self::VOLUNTEERS[$call->party] . ' leg', $call->callSid);
+        $leg->waitHeard(self::VOLUNTEER_PROMPT);
+        $leg->press('1');
+
+        return $leg;
     }
 
     /**
-     * yap has no idea a volunteer is already on a call: in linear order it
-     * dials volunteer 1 for both calls, and only the busy signal moves the
-     * second one on. Returns that busy call.
-     *
-     * @param array{volunteerMale: RobotEvent, volunteerFemale: RobotEvent} $answered
+     * yap knew volunteer 1 was already on a call: it never dialed it for the
+     * second caller. Without that check yap dials it, the one-line robot
+     * answers busy, and the call rolls over: the caller is still served, but
+     * volunteer 1's phone rang mid-call.
      */
-    private function expectRollover(Rehearsal $rehearsal, Outcome $outcome, int $mark, array $answered): RobotEvent
+    private function expectSkipped(Rehearsal $rehearsal, int $after): void
     {
-        $busy = array_values(array_filter(
-            $rehearsal->robotCalls('volunteerMale', $mark),
-            fn (RobotEvent $call) => $call->behaviour === 'reject',
-        ));
-        if ($busy === []) {
-            throw new RehearsalFailed("Volunteer 2 answered, but volunteer 1 was never dialed while busy: in linear order the second call should have tried volunteer 1 first.\n" . $rehearsal->robotSummary($mark));
+        $rehearsal->refresh();
+        $dialed = $rehearsal->robotCalls('volunteerMale', $after);
+        if ($dialed !== []) {
+            throw new RehearsalFailed(sprintf(
+                "Volunteer 1 was already on the first call, but yap dialed it for the second caller as well (%s): it should have been skipped.\n%s",
+                $dialed[0]->callSid,
+                $rehearsal->robotSummary($after),
+            ));
         }
-        if ($busy[0]->at > $answered['volunteerFemale']->at) {
-            throw new RehearsalFailed("Volunteer 2 was dialed before volunteer 1 was busy: that is no rollover.\n" . $rehearsal->robotSummary($mark));
-        }
-        if ($answered['volunteerMale']->at > $busy[0]->at) {
-            throw new RehearsalFailed("Volunteer 1 was busy before it had answered a call.\n" . $rehearsal->robotSummary($mark));
-        }
-        $outcome->evidence('volunteer 1 busy for the second call', $busy[0]->callSid);
-
-        return $busy[0];
     }
 
     /**

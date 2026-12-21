@@ -1,0 +1,117 @@
+<?php
+
+namespace App\Utilities;
+
+/**
+ * Compares a volunteer's number as an admin typed it ("(555) 111-0000",
+ * "07700 900123", "+1 555 111 0000", "555-111-0000 x12") with a number as
+ * Twilio reports it on a call, which is E.164 ("+15551110000").
+ */
+class PhoneNumbers
+{
+    /** A number with fewer digits than this is never matched by its last digits. */
+    private const MIN_NATIONAL_DIGITS = 7;
+
+    /** E.164 country codes are one to three digits. */
+    private const MAX_COUNTRY_CODE_DIGITS = 3;
+
+    /**
+     * Whether $configured and the E.164 number $e164 are the same phone.
+     *
+     * Only the number itself is compared: an extension after it ("x12",
+     * "ext. 12", ",,12") is dropped.
+     *
+     * A configured number written with its country code ("+44 7700 900123",
+     * "0044 7700 900123") must match exactly. One written in national format
+     * carries no country code: Twilio dials it in the country of the number
+     * the call comes from. So it matches an E.164 number that is a country
+     * code followed by its digits (once the trunk prefix, a leading 0, is
+     * dropped), where that country code is one of $homes': the E.164 numbers
+     * at the other end of the call. With no usable home number, any country
+     * code is accepted.
+     *
+     * @param iterable<string> $homes
+     */
+    public static function same(?string $configured, ?string $e164, iterable $homes = []): bool
+    {
+        if ($configured === null || $e164 === null) {
+            return false;
+        }
+
+        $theirs = self::digits($e164);
+        if ($theirs === '') {
+            return false;
+        }
+
+        $configured = self::withoutExtension($configured);
+        $ours = self::digits($configured);
+        if (str_starts_with($configured, '+')) {
+            return $ours === $theirs;
+        }
+        if (str_starts_with($ours, '00')) {
+            return substr($ours, 2) === $theirs;
+        }
+
+        $ours = ltrim($ours, '0');
+        if (strlen($ours) < self::MIN_NATIONAL_DIGITS) {
+            return false;
+        }
+        if ($ours === $theirs) {
+            return true;
+        }
+        if (!str_ends_with($theirs, $ours)) {
+            return false;
+        }
+
+        $countryCode = substr($theirs, 0, strlen($theirs) - strlen($ours));
+        if (strlen($countryCode) > self::MAX_COUNTRY_CODE_DIGITS) {
+            return false;
+        }
+
+        $known = false;
+        foreach ($homes as $home) {
+            $home = self::digits((string) $home);
+            // Not a phone number: a client identity, or yap's 0000000000 for unknown.
+            if ($home === '' || str_starts_with($home, '0')) {
+                continue;
+            }
+            $known = true;
+            if (str_starts_with($home, $countryCode)) {
+                return true;
+            }
+        }
+
+        return !$known;
+    }
+
+    /**
+     * Whether $configured is any of the numbers on calls in $busy: each E.164
+     * number mapped to the numbers at the other end of its calls
+     * (TwilioService::busyNumbers()).
+     *
+     * @param iterable<string, list<string>> $busy
+     */
+    public static function isAnyOf(?string $configured, iterable $busy): bool
+    {
+        foreach ($busy as $number => $otherEnds) {
+            if (self::same($configured, (string) $number, $otherEnds)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The number, up to the first character that is not a digit or its punctuation. */
+    private static function withoutExtension(string $number): string
+    {
+        preg_match('/^[\s+\d().\-\/]*/', trim($number), $match);
+
+        return trim($match[0]);
+    }
+
+    private static function digits(string $number): string
+    {
+        return (string) preg_replace('/\D/', '', $number);
+    }
+}

@@ -33,7 +33,7 @@ class RehearsalRegistry
         'admin-logins' => ['Admin: BMLT login, local login, a service-body admin\'s restricted view', ['admin-logins']],
         'admin-ui' => ['Admin UI in a browser: sign-in, reports and System Health render', ['admin-ui']],
         // Added after the ticket's rows, so their numbers stay as in #1685.
-        'concurrent-callers' => ['Helpline: two callers at once; volunteer 1 is on the first call, so the second rolls over to volunteer 2, and the calls stay separate', ['concurrent-callers']],
+        'concurrent-callers' => ['Helpline: two callers at once; volunteer 1 is on the first call, so yap skips it for the second, which goes straight to volunteer 2, and the calls stay separate', ['concurrent-callers']],
     ];
 
     /**

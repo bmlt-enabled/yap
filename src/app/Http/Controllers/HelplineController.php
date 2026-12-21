@@ -468,7 +468,13 @@ class HelplineController extends Controller
         $volunteer_routing_parameters->volunteer_language = $this->settings->get('language');
         session()->put("volunteer_routing_parameters", $volunteer_routing_parameters);
         $config->volunteer_routing_params = $volunteer_routing_parameters;
-        $volunteer = $this->volunteers->getHelplineVolunteer($config->volunteer_routing_params);
+        // Skip volunteers already on one of yap's calls (#1738). This may move
+        // the tracker past them, so the next step reads it back from the params.
+        $volunteer = $this->volunteers->getHelplineVolunteer(
+            $config->volunteer_routing_params,
+            fn () => $this->twilio->busyNumbers()
+        );
+        $tracker = $config->volunteer_routing_params->tracker;
         $config->volunteer = $volunteer;
         $config->options = array(
             'method' => 'GET',

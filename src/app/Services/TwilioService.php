@@ -75,6 +75,44 @@ class TwilioService extends Service
         }
     }
 
+    /**
+     * The numbers on this account's in-progress calls, both ends (#1738): a
+     * volunteer whose number is among them is already on one of yap's calls,
+     * e.g. talking to another helpline caller. One API call for the whole
+     * account: the list of live calls is short.
+     *
+     * Each number maps to the numbers at the other end of its calls, so a
+     * volunteer number typed in national format is compared in the country
+     * Twilio dialed it in (PhoneNumbers::same()).
+     *
+     * Fails open: if Twilio cannot be asked, nobody counts as busy and calls
+     * route as they did before, because a lookup must never stop a call.
+     *
+     * @return array<string, list<string>> E.164 number => the numbers it is on a call with
+     */
+    public function busyNumbers(): array
+    {
+        try {
+            $numbers = [];
+            foreach ($this->client()->calls->read(['status' => TwilioCallStatus::INPROGRESS]) as $call) {
+                foreach ([[$call->to, $call->from], [$call->from, $call->to]] as [$number, $otherEnd]) {
+                    if (!is_string($number) || $number === '') {
+                        continue;
+                    }
+                    $numbers[$number] ??= [];
+                    if (is_string($otherEnd) && $otherEnd !== '' && !in_array($otherEnd, $numbers[$number], true)) {
+                        $numbers[$number][] = $otherEnd;
+                    }
+                }
+            }
+
+            return $numbers;
+        } catch (\Throwable $e) {
+            Log::warning("Could not list in-progress calls, so no volunteer is skipped as busy: " . $e->getMessage());
+            return [];
+        }
+    }
+
     public function incrementNoAnswerCount(): void
     {
         // Increment or initialize 'no_answer_count' in the session

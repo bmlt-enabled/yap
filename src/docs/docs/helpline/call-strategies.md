@@ -18,6 +18,16 @@ For a video walkthrough, see [Call Blasting and other Call Strategies Explained]
 | **Blasting, Then Voicemail** | Ring **all** active volunteers at the same time. The first person to answer takes the call. If nobody answers within the configured timeout, send the caller to voicemail. |
 | **Random Loop Once, Then Voicemail** | Randomize the list once for this call, then dial through that order one time. If no one answers, go to voicemail. |
 
+## Volunteers already on a call
+
+Before each dial, Yap lists the calls in progress on your Twilio account. A volunteer whose number is on one of them (to or from) is skipped: Yap doesn't ring them, doesn't text them the incoming-call SMS, and moves on to the next volunteer. Numbers are compared ignoring formatting, so `(555) 111-2222` matches `+15551112222`. There is no setting for this.
+
+- **Linear / Random Cycle Once, Then Voicemail**: busy volunteers are skipped. If everyone left is busy, the caller goes to voicemail.
+- **Linear / Random Loop Forever**: busy volunteers are skipped. If everyone is busy, Yap dials as before, so the caller keeps waiting for someone to come free.
+- **Blasting**: busy volunteers are left out of the blast. If everyone is busy, the caller goes to voicemail.
+
+If the list of calls can't be read (a Twilio error), Yap logs it and dials as if nobody were busy.
+
 ## Call timeout
 
 **Call Timeout** (seconds) on the same dialog controls how long each outdial leg rings before Yap treats it as no-answer and moves to the next step (next volunteer, blasting completion, or voicemail).
