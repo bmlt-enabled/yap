@@ -63,5 +63,12 @@ interface Telephony
      */
     public function liveConferences(DateTimeInterface $since, array $numbers): array;
 
+    /**
+     * The calls in conference $sid now, each with the numbers it is from and to.
+     *
+     * @return list<CallInfo>
+     */
+    public function conferenceCalls(string $sid): array;
+
     public function endConference(string $sid): void;
 }

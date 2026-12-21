@@ -224,14 +224,18 @@ class Rehearsal
         ]);
     }
 
-    /** Point a volunteer (or the caller) number at the robot. */
+    /**
+     * Point a volunteer (or the caller) number at the robot. A one-line number
+     * also sends its call statuses to the robot, which frees its line when
+     * its call ends.
+     */
     public function pointRobot(string $role, string $behaviour, int $delay = 0): void
     {
         $this->numbers->point($role, [
             'voiceUrl' => $this->robot->voiceUrl($role, $behaviour, $delay),
             'smsUrl' => $this->robot->smsUrl($role),
-            'statusCallback' => '',
-        ]);
+            'statusCallback' => $behaviour === 'one-line' ? $this->robot->statusUrl($role) : '',
+        ] + ($behaviour === 'one-line' ? ['statusCallbackMethod' => 'POST'] : []));
     }
 
     // --- calls ---------------------------------------------------------------
@@ -260,10 +264,10 @@ class Rehearsal
         return new LiveCall($this, $party, $sid, $name, $language, $after, $hold);
     }
 
-    /** The caller calls the helpline. */
-    public function callHelpline(string $language = 'en-US', ?string $from = null, ?int $timeLimit = null): LiveCall
+    /** The caller (or another party, from its own number) calls the helpline. */
+    public function callHelpline(string $language = 'en-US', ?string $from = null, ?int $timeLimit = null, string $party = 'caller'): LiveCall
     {
-        return $this->placeCall('caller', $from ?? $this->config->caller, $this->config->helpline, $language, $timeLimit);
+        return $this->placeCall($party, $from ?? $this->config->caller, $this->config->helpline, $language, $timeLimit);
     }
 
     /**

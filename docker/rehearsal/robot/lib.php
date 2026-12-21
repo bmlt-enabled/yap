@@ -10,10 +10,14 @@
  * - action=voice: an inbound call to a robot number. Logs a "call" event and
  *   answers with the TwiML for ?behaviour=: listen (answer, transcribe what it
  *   hears, hold the line), reject (busy) or hangup. ?delay=N answers N seconds
- *   late, so the caller can hang up while it still rings.
+ *   late, so the caller can hang up while it still rings. one-line behaves like
+ *   one phone: it answers (listen) when its line is free and is busy (reject)
+ *   while it is on a call; the "call" event says which. ?line= names the line,
+ *   so a number pointed anew never inherits a line held under an old pointing.
  * - action=sms: an inbound SMS to a robot number. Logged, never answered.
  * - action=transcript: a Real-Time Transcription callback (<Start><Transcription>).
- * - action=status: a call status callback.
+ * - action=status: a call status callback. One that says a one-line number's
+ *   call ended frees its line.
  * - action=events: the log as JSON, after ?after=<seq>, for the harness.
  * - action=reset: empty the log.
  * - action=install: how the staging install's first request went, written by
@@ -82,6 +86,81 @@ function voiceTwiml(string $behaviour, string $party, string $transcriptUrl, str
     }
 
     return '<?xml version="1.0" encoding="UTF-8"?>' . "\n<Response>{$body}</Response>\n";
+}
+
+/** The call statuses that end a call, and free a one-line robot's line. */
+const LINE_FREEING_STATUSES = ['completed', 'busy', 'failed', 'no-answer', 'canceled'];
+
+/** A line held longer than this is free again: its status callback was lost. */
+const LINE_STALE_SECONDS = 900;
+
+function lineFile(string $dir, string $party): string
+{
+    return $dir . '/line-' . preg_replace('/[^A-Za-z0-9_-]/', '', $party) . '.json';
+}
+
+/**
+ * Run $then holding the lock on $party's line, so two calls that reach a
+ * one-line number at the same moment can't both find it free.
+ *
+ * @template T
+ * @param callable(string): T $then given the line's file
+ * @return T
+ */
+function withLine(string $dir, string $party, callable $then): mixed
+{
+    $file = lineFile($dir, $party);
+    $lock = fopen($file . '.lock', 'c');
+    if ($lock === false) {
+        throw new \RuntimeException("Cannot lock {$file}");
+    }
+    flock($lock, LOCK_EX);
+    try {
+        return $then($file);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+/**
+ * A call to a one-line robot number: take its line for $callSid and answer,
+ * or find it held by another call and be busy. True when the call gets the
+ * line (it was free, held under another ?line=, stale, or already this call's).
+ */
+function claimLine(string $dir, string $party, string $line, string $callSid, float $now): bool
+{
+    return withLine($dir, $party, function (string $file) use ($line, $callSid, $now): bool {
+        $held = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (is_array($held)
+            && ($held['line'] ?? '') === $line
+            && ($held['call_sid'] ?? '') !== $callSid
+            && $now - (float) ($held['at'] ?? 0) < LINE_STALE_SECONDS) {
+            return false;
+        }
+        file_put_contents($file, json_encode(['line' => $line, 'call_sid' => $callSid, 'at' => $now]));
+
+        return true;
+    });
+}
+
+/** A status callback: free $party's line if it says the call holding it ended. True when it did. */
+function releaseLine(string $dir, string $party, string $callSid, string $status): bool
+{
+    if (!in_array($status, LINE_FREEING_STATUSES, true) || $callSid === '') {
+        return false;
+    }
+
+    return withLine($dir, $party, function (string $file) use ($callSid): bool {
+        $held = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (is_array($held) && ($held['call_sid'] ?? '') === $callSid) {
+            unlink($file);
+
+            return true;
+        }
+
+        return false;
+    });
 }
 
 /** The text in a transcription callback's TranscriptionData, if any. */

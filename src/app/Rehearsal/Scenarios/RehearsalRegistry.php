@@ -32,6 +32,8 @@ class RehearsalRegistry
         'admin-voicemail-reports-health' => ['Admin: Play and delete a voicemail; reports show every call above; System Health is all green', ['admin-voicemail', 'admin-reports', 'system-health']],
         'admin-logins' => ['Admin: BMLT login, local login, a service-body admin\'s restricted view', ['admin-logins']],
         'admin-ui' => ['Admin UI in a browser: sign-in, reports and System Health render', ['admin-ui']],
+        // Added after the ticket's rows, so their numbers stay as in #1685.
+        'concurrent-callers' => ['Helpline: two callers at once; volunteer 1 is on the first call, so the second rolls over to volunteer 2, and the calls stay separate', ['concurrent-callers']],
     ];
 
     /**
@@ -71,6 +73,7 @@ class RehearsalRegistry
             new HelplineVolunteerRehearsal(),
             new HelplineRolloverRehearsal(),
             new CallBlastingRehearsal(),
+            new ConcurrentCallersRehearsal(),
             new GenderRoutingRehearsal(),
             new CallerHangupRehearsal(),
             new DialbackRehearsal(),

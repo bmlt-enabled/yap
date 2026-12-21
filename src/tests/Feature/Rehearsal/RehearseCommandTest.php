@@ -1160,3 +1160,122 @@ test('--geocoding-rows runs the rows that geocode, along with any scenario given
     expect($ran[1])->toBe(['install', 'meeting-search', 'voice-location-search', 'sms-meeting-search',
         'voicemail-notifications', 'admin-voicemail', 'admin-reports', 'system-health']);
 });
+
+// --- concurrent-callers ---------------------------------------------------------
+
+const R_SECOND_CALLER = '+15550000005';
+
+/**
+ * A world with the fifth number in which both callers press 1 at once and yap
+ * dials volunteer 1 for each: one call reaches volunteer 1, the other finds it
+ * busy and rolls over to volunteer 2. $crossed puts the second caller on the
+ * first call's line as well.
+ */
+function concurrentCallersWorld(bool $crossed = false): FakeRehearsalWorld
+{
+    putenv('REHEARSAL_SECOND_CALLER_NUMBER=' . R_SECOND_CALLER);
+    $world = new FakeRehearsalWorld([R_HELPLINE, R_CALLER, R_VOLUNTEER_MAN, R_VOLUNTEER_WOMAN, R_SECOND_CALLER, '+15559999999']);
+    app()->instance(Telephony::class, $world);
+    app()->instance(Robot::class, $world);
+
+    $sids = [];
+    $legs = [];
+    $pressed = 0;
+    $world->onPlace(function (string $sid, string $from) use ($world, &$sids) {
+        $sids[$from] = $sid;
+        $world->heard($sid, R_MENU);
+    });
+    $world->onUpdate(function (string $sid, string $twiml) use ($world, &$sids, &$legs, &$pressed, $crossed) {
+        $from = $world->calls[$sid]->from;
+        $isCaller = in_array($from, [R_CALLER, R_SECOND_CALLER], true) && ($sids[$from] ?? null) === $sid;
+        if ($isCaller && str_contains($twiml, 'digits="1"') && ++$pressed === 2) {
+            // Volunteer 1 answers the first; the second finds it busy and rolls over.
+            $legs['man'] = $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN);
+            $world->robotCall('volunteerMale', R_HELPLINE, R_VOLUNTEER_MAN, 'reject');
+            $legs['woman'] = $world->robotCall('volunteerFemale', R_HELPLINE, R_VOLUNTEER_WOMAN);
+            foreach ($legs as $leg) {
+                $world->heard($leg, 'You have a call from the helpline, press 1 to accept.');
+            }
+            $inbound = fn (string $caller) => array_values(array_filter($world->calls, fn ($c) => $c->from === $caller && $c->direction === 'inbound'))[0];
+            $world->conferences = [
+                'CF1' => ['name' => '1006_1_1', 'numbers' => [R_CALLER, R_VOLUNTEER_MAN]],
+                'CF2' => ['name' => '1006_2_2', 'numbers' => [R_SECOND_CALLER, R_VOLUNTEER_WOMAN]],
+            ];
+            $world->conferenceCalls = [
+                'CF1' => [$inbound(R_CALLER), $world->calls[$legs['man']]],
+                'CF2' => [$inbound(R_SECOND_CALLER), $world->calls[$legs['woman']]],
+            ];
+        } elseif ($isCaller && str_contains($twiml, 'Pineapple')) {
+            $world->heard($legs['man'], 'this is the rehearsal first caller pineapple');
+        } elseif ($isCaller && str_contains($twiml, 'Blueberry')) {
+            $world->heard($legs['woman'], 'this is the rehearsal second caller blueberry');
+            if ($crossed) {
+                $world->heard($legs['man'], 'this is the rehearsal second caller blueberry');
+            }
+        } elseif ($sid === ($legs['man'] ?? null) && str_contains($twiml, 'Lighthouse')) {
+            $world->heard($sids[R_CALLER], 'this is the rehearsal volunteer 1 lighthouse');
+        } elseif ($sid === ($legs['woman'] ?? null) && str_contains($twiml, 'Snowflake')) {
+            $world->heard($sids[R_SECOND_CALLER], 'this is the rehearsal volunteer 2 snowflake');
+        }
+    });
+    $world->onHangUp(function (string $sid) use ($world, &$sids, &$legs) {
+        if ($sid === ($sids[R_CALLER] ?? null)) {
+            $world->setStatus($legs['man'], 'completed');
+            unset($world->conferences['CF1']);
+        } elseif ($sid === ($sids[R_SECOND_CALLER] ?? null)) {
+            $world->setStatus($legs['woman'], 'completed');
+            unset($world->conferences['CF2']);
+        }
+    });
+    test()->world = $world;
+
+    return $world;
+}
+
+test('concurrent-callers: one call reaches volunteer 1, the other rolls over to volunteer 2, and the two stay apart', function () {
+    fakeStaging();
+    try {
+        $world = concurrentCallersWorld();
+        $report = rehearseScenario('concurrent-callers');
+    } finally {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+    }
+
+    expect($report)->toContain('### `concurrent-callers` — ✅ pass')
+        ->toContain('two callers rang the helpline at the same time')
+        ->toContain('volunteer 1 answered one call and was busy for the other')
+        ->toContain('connected in two pairs that heard only each other: the first caller and volunteer 1, the second caller and volunteer 2')
+        ->toContain('two conferences: 1006_1_1 (the first caller and volunteer 1) and 1006_2_2 (the second caller and volunteer 2)')
+        ->toContain('the first caller hung up → yap ended volunteer 1\'s leg only; the second caller still heard volunteer 2')
+        ->and(helplineVoiceUrl($world))->toBe('https://original.example/' . R_HELPLINE . '/voice');
+    // Both volunteers were one-line phones that tell the robot when their calls end.
+    $oneLine = array_filter($world->numberUpdates, fn ($u) => str_contains($u['fields']['voiceUrl'] ?? '', 'behaviour=one-line'));
+    expect($oneLine)->toHaveCount(2);
+    foreach ($oneLine as $update) {
+        expect($update['fields']['statusCallback'])->toContain('action=status')
+            ->and($update['fields']['statusCallbackMethod'])->toBe('POST');
+    }
+    // The second caller is snapshotted and restored like the other numbers.
+    expect($world->numbers[R_SECOND_CALLER]->fields['voiceUrl'])->toBe('https://original.example/' . R_SECOND_CALLER . '/voice');
+});
+
+test('concurrent-callers: a volunteer who hears both callers fails the row: the calls share a line', function () {
+    fakeStaging();
+    try {
+        concurrentCallersWorld(crossed: true);
+        $report = rehearseScenario('concurrent-callers');
+    } finally {
+        putenv('REHEARSAL_SECOND_CALLER_NUMBER');
+    }
+
+    expect($report)->toContain('### `concurrent-callers` — ❌ fail')
+        ->toContain('Volunteer 1 heard both callers: the two calls are on one line');
+});
+
+test('concurrent-callers: without a fifth number the row is skipped, and the run is not a pass', function () {
+    fakeStaging();
+
+    expect(runRehearsal(['scenarios' => ['concurrent-callers']]))->not->toBe(0)
+        ->and(rehearsalReport())->toContain('⏭️ skipped')
+        ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is not set');
+});

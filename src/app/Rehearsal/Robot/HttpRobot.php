@@ -29,12 +29,20 @@ class HttpRobot implements Robot
             'behaviour' => $behaviour,
             'delay' => $delay ?: null,
             'language' => $language === 'en-US' ? null : $language,
+            // A new line each time the number is pointed: a call still held
+            // under an earlier pointing never makes this one busy.
+            'line' => $behaviour === 'one-line' ? bin2hex(random_bytes(4)) : null,
         ]));
     }
 
     public function smsUrl(string $party): string
     {
         return $this->link(['action' => 'sms', 'party' => $party]);
+    }
+
+    public function statusUrl(string $party): string
+    {
+        return $this->link(['action' => 'status', 'party' => $party]);
     }
 
     public function transcriptUrl(string $party): string

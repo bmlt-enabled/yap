@@ -52,6 +52,7 @@ The report has one row per checklist line, numbered as in the ticket. Row 0 is t
 | language selector | `language-selector` | Picking the second language plays Spanish prompts end to end. |
 | helpline answer | `helpline-volunteer` | Volunteer 1 is called from the helpline, hears "press 1", accepts, and caller and volunteer hear each other (two code words, each way). |
 | rollover | `helpline-rollover`, `call-blasting` | Volunteer 1 rejects, then volunteer 2 is dialed: in linear order, in random order, and with call blasting (both ring at once). Random order picks volunteer 2 first about half the time, so it calls up to three times. If volunteer 1 is never dialed first, the rollover in random order is not checked, and the row is incomplete. |
+| concurrent callers | `concurrent-callers` | Two callers ring at the same moment and both press 1, with linear order. Volunteer 1 behaves like one phone: it answers one call and is busy for the other, which must roll over to volunteer 2 while the first call is live. Each caller and volunteer then says a word of its own: each pair hears each other and nothing of the other pair, Twilio shows two separate conferences, and hanging up one call leaves the other connected. Needs the fifth number, `REHEARSAL_SECOND_CALLER_NUMBER`; without it the row is skipped and the run is not a pass. |
 | gender routing | `gender-routing` | "Press 2 for a woman" rings only the female volunteer, and "press 1" only the male one. |
 | voicemail | `voicemail-notifications` | Nobody answers. The caller leaves a message. An email arrives with a playable recording, and a text arrives whose link plays through `/media` (and a tampered link is refused). |
 | caller hang-up | `caller-hangup-before-accept` | The caller hangs up while the volunteer is on "press 1", and the volunteer hears the hang-up message ([#1644](https://github.com/bmlt-enabled/yap/issues/1644)). |
@@ -75,7 +76,7 @@ Retries and failures:
 
 ### Twilio
 
-The rehearsal needs four numbers on one account: a helpline, a caller, and two volunteers (one male, one female). Each needs voice and SMS, and each is its own setting (and GitHub secret). Then:
+The rehearsal needs four numbers on one account: a helpline, a caller, and two volunteers (one male, one female). Each needs voice and SMS, and each is its own setting (and GitHub secret). The concurrent-callers row needs a fifth, a second caller (`REHEARSAL_SECOND_CALLER_NUMBER`). It only places calls, so it needs voice but no A2P campaign. Then:
 
 - **Register the two numbers that send texts.** Only two numbers send SMS: the helpline (yap texts callers, volunteers and the primary contact from it) and the caller (it texts the helpline). US carriers block texts from a number that isn't on a verified A2P 10DLC campaign (error 30034), so put both in a Messaging Service with a verified campaign. The volunteers only receive texts, so they need no campaign. Before the first scenario, the harness reports each sender's messaging service and campaign status in the run's notes, with a warning if one isn't verified.
 - **Accept the AI/ML addendum.** Real-time transcription needs it (Console → Voice → Settings → *Predictive and Generative AI/ML Features Addendum*).

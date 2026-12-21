@@ -6,8 +6,10 @@ require __DIR__ . '/lib.php';
 
 use function YapRehearsalRobot\append;
 use function YapRehearsalRobot\authorized;
+use function YapRehearsalRobot\claimLine;
 use function YapRehearsalRobot\eventFor;
 use function YapRehearsalRobot\read;
+use function YapRehearsalRobot\releaseLine;
 use function YapRehearsalRobot\tone;
 use function YapRehearsalRobot\voiceTwiml;
 
@@ -35,16 +37,21 @@ $self = sprintf('%s://%s%s', $scheme, $_SERVER['HTTP_HOST'] ?? 'localhost', strt
 
 switch ($action) {
     case 'voice':
-        append($log, eventFor('voice', $_GET, $params, microtime(true)));
+        $party = (string) ($_GET['party'] ?? 'robot');
+        $behaviour = (string) ($_GET['behaviour'] ?? 'listen');
+        if ($behaviour === 'one-line') {
+            // One phone: it answers when free and is busy while on a call.
+            $behaviour = claimLine($dir, $party, (string) ($_GET['line'] ?? ''), (string) ($params['CallSid'] ?? ''), microtime(true)) ? 'listen' : 'reject';
+        }
+        append($log, eventFor('voice', ['behaviour' => $behaviour] + $_GET, $params, microtime(true)));
         $delay = min(MAX_DELAY_SECONDS, max(0, (int) ($_GET['delay'] ?? 0)));
         if ($delay > 0) {
             sleep($delay); // the call keeps ringing until we answer
         }
-        $party = (string) ($_GET['party'] ?? 'robot');
         $transcriptUrl = $self . '?' . http_build_query(['action' => 'transcript', 'party' => $party, 'tag' => $_GET['tag'] ?? '', 'token' => $token]);
         header('Content-Type: text/xml; charset=utf-8');
         try {
-            echo voiceTwiml((string) ($_GET['behaviour'] ?? 'listen'), $party, $transcriptUrl, (string) ($_GET['language'] ?? 'en-US'));
+            echo voiceTwiml($behaviour, $party, $transcriptUrl, (string) ($_GET['language'] ?? 'en-US'));
         } catch (InvalidArgumentException $e) {
             http_response_code(400);
             echo $e->getMessage();
@@ -58,6 +65,9 @@ switch ($action) {
         if ($event !== null) {
             append($log, $event);
         }
+        if ($action === 'status' && isset($_GET['party'])) {
+            releaseLine($dir, (string) $_GET['party'], (string) ($params['CallSid'] ?? ''), (string) ($params['CallStatus'] ?? ''));
+        }
         header('Content-Type: text/xml; charset=utf-8');
         echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n<Response/>\n";
         break;
@@ -69,6 +79,9 @@ switch ($action) {
 
     case 'reset':
         @unlink($log);
+        foreach (glob($dir . '/line-*') ?: [] as $line) {
+            @unlink($line);
+        }
         header('Content-Type: application/json');
         echo '{"reset":true}';
         break;

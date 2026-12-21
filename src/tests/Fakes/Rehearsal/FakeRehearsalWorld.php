@@ -300,6 +300,14 @@ class FakeRehearsalWorld implements Telephony, Robot
         return $live;
     }
 
+    /** @var array<string, list<CallInfo>> conference sid => its calls, for conferenceCalls() */
+    public array $conferenceCalls = [];
+
+    public function conferenceCalls(string $sid): array
+    {
+        return $this->conferenceCalls[$sid] ?? [];
+    }
+
     public function endConference(string $sid): void
     {
         unset($this->conferences[$sid]);
@@ -315,6 +323,11 @@ class FakeRehearsalWorld implements Telephony, Robot
     public function smsUrl(string $party): string
     {
         return 'https://staging.test/__rehearsal/index.php?action=sms&party=' . $party;
+    }
+
+    public function statusUrl(string $party): string
+    {
+        return 'https://staging.test/__rehearsal/index.php?action=status&party=' . $party;
     }
 
     public function transcriptUrl(string $party): string

@@ -13,12 +13,17 @@ interface Robot
     /**
      * Voice webhook for a robot number.
      *
-     * @param string $behaviour listen | reject | hangup
+     * @param string $behaviour listen | reject | hangup | one-line (answers when
+     *                          free, busy while on a call; needs statusUrl() as
+     *                          the number's status callback to free its line)
      * @param int $delay seconds to let it ring before answering
      */
     public function voiceUrl(string $party, string $behaviour, int $delay = 0, string $language = 'en-US'): string;
 
     public function smsUrl(string $party): string;
+
+    /** Status callback for a robot number: a one-line number's line is freed when its call ends. */
+    public function statusUrl(string $party): string;
 
     /** Where a leg the harness placed sends its live transcription. */
     public function transcriptUrl(string $party): string;

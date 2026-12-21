@@ -240,7 +240,9 @@ class RehearseCommand extends Command
         $say('✓ the staging install geocodes with ' . GeocodingProvider::label($rehearsal->config->geocodingProvider));
 
         $rehearsal->numbers->snapshot($rehearsal->config->numbers(), $snapshot, $rehearsal->config->protectedNumbers);
-        $say('✓ recorded the configuration of the helpline, caller and both volunteer numbers');
+        $say($rehearsal->config->secondCaller === ''
+            ? '✓ recorded the configuration of the helpline, caller and both volunteer numbers'
+            : '✓ recorded the configuration of the helpline, both callers and both volunteer numbers');
 
         $handledBy = $rehearsal->telephony->inboundSmsHandledBy($rehearsal->numbers->sid('helpline'));
         if ($handledBy !== null) {
@@ -254,6 +256,9 @@ class RehearseCommand extends Command
         // them points at the robot, which a later run recognizes even if
         // this run's snapshot is lost (NumberGuard::ROBOT_PATH).
         $rehearsal->pointRobot('caller', 'listen');
+        if ($rehearsal->config->secondCaller !== '') {
+            $rehearsal->pointRobot('secondCaller', 'listen');
+        }
         $rehearsal->pointRobot('volunteerMale', 'reject');
         $rehearsal->pointRobot('volunteerFemale', 'reject');
         $rehearsal->pointHelpline();
