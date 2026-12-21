@@ -67,6 +67,12 @@ class RehearsalConfig
         public string $voicemailEmail = 'voicemail@rehearsal.invalid',
         public int $callTimeLimit = 240,
         public int $cueTimeout = 45,
+        /**
+         * Seconds to wait after changing the helpline's webhook before calling
+         * it. Twilio can route a call with the number's old settings for a few
+         * seconds after an update.
+         */
+        public int $numberSettleSeconds = 10,
         /** What staging should geocode with: a GeocodingProvider constant. */
         public string $geocodingProvider = GeocodingProvider::DEFAULT,
         public string $bmltGeoApiKey = '',
@@ -145,6 +151,8 @@ class RehearsalConfig
             voicemailEmail: $env('REHEARSAL_VOICEMAIL_EMAIL', 'voicemail@rehearsal.invalid'),
             callTimeLimit: (int) $env('REHEARSAL_CALL_TIME_LIMIT', '240'),
             cueTimeout: (int) $env('REHEARSAL_CUE_TIMEOUT', '45'),
+            // Not $env(): it treats "0", which turns the wait off, as unset.
+            numberSettleSeconds: max(0, (int) (is_numeric(getenv('REHEARSAL_NUMBER_SETTLE_SECONDS')) ? getenv('REHEARSAL_NUMBER_SETTLE_SECONDS') : 10)),
             geocodingProvider: strtolower($env('REHEARSAL_GEOCODING_PROVIDER', GeocodingProvider::DEFAULT)),
             bmltGeoApiKey: $env('REHEARSAL_BMLT_GEO_API_KEY'),
             otherSecrets: array_values(array_filter([

@@ -246,6 +246,8 @@ A full run places roughly 25–30 calls. Most legs last under two minutes. Each 
 
 At US rates, expect a full run to cost a few dollars, on top of the monthly rent of the four numbers. Every leg has a time limit (`REHEARSAL_CALL_TIME_LIMIT`, 240 s by default; the two readings calls get at least 420 s, and hold the line that long, so a long reading reaches its copyright line), and the harness hangs up anything still up when a row ends. A stuck run can't run up a bill.
 
+After each change to the helpline's webhooks, the harness waits `REHEARSAL_NUMBER_SETTLE_SECONDS` (10 s by default; 0 turns it off) before it calls. For a few seconds after an update, Twilio can still route a call with the number's old settings, so without the wait a row's first call can get the previous row's menu, language selector or blocklist.
+
 ## Upgrade mode (section 3), local only
 
 Section 3 of the checklist upgrades a copy of a real 4.5.3 install. The rehearsal can start staging from that copy instead of a fresh install:

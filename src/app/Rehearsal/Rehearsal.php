@@ -23,6 +23,9 @@ class Rehearsal
 
     private int $cursor = 0;
 
+    /** @var array<string, string>|null The helpline webhooks last set, to skip an update (and its wait) that changes nothing. */
+    private ?array $helplinePointedAt = null;
+
     /** Robot calls up to this sequence number have been cleaned up. */
     private int $cleanedThrough = 0;
 
@@ -216,12 +219,23 @@ class Rehearsal
     public function pointHelpline(array $query = [], array $smsQuery = []): void
     {
         $base = $this->config->baseUrl;
-        $this->numbers->point('helpline', [
+        $fields = [
             'voiceUrl' => $base . '/index.php' . ($query === [] ? '' : '?' . http_build_query($query)),
             'statusCallback' => $base . '/status.php',
             'statusCallbackMethod' => 'POST',
             'smsUrl' => $base . '/sms-gateway.php' . ($smsQuery === [] ? '' : '?' . http_build_query($smsQuery)),
-        ]);
+        ];
+        if ($fields === $this->helplinePointedAt) {
+            return;
+        }
+        $this->numbers->point('helpline', $fields);
+        $this->helplinePointedAt = $fields;
+        // Twilio can route the next call with the number's old webhook for a
+        // few seconds after an update: a row's first call then gets the
+        // previous row's menu, language selector or blocklist.
+        if ($this->config->numberSettleSeconds > 0) {
+            Sleep::for($this->config->numberSettleSeconds)->seconds();
+        }
     }
 
     /**
