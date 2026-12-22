@@ -44,6 +44,16 @@ Claims are kept per service body. A volunteer listed under two service bodies ca
 
 Claims and their lock are kept in the same cache store as the call-session locks, `SESSION_BLOCK_STORE` (Laravel's default cache store, `file`, when it is unset). With several web servers that store must be shared, for example `SESSION_BLOCK_STORE=redis`, or two servers can each ring the same volunteer (see [Setup](../general/01-setup.md)). If the store or its lock can't be used, Yap logs a warning and dials as before, without claiming or freeing anyone; claims it already holds expire on their own.
 
+## When Twilio refuses to call a volunteer
+
+Twilio can refuse to place a call at all: the number is invalid, its country is switched off under **Voice → Settings → Geo permissions**, or the account may not make calls. The volunteer's phone never rings. Yap then goes on at once, as if that call had failed:
+
+- **Linear / Random**: the next volunteer is dialed. When no one is left, the caller goes to voicemail. This includes the **Loop Forever** strategies if Twilio refuses every volunteer on shift, since looping would never reach anyone.
+- **Blasting**: the refused numbers are left out. If Twilio refuses them all, the caller goes to voicemail straight away.
+- If Twilio refuses to send the caller to voicemail too, the caller hears goodbye and the call ends.
+
+The call's report shows **Volunteer Number is Bad** for the refused number, and an alert shows on the **Dashboard** and under **System Health** (see [Refused volunteer calls](../miscellaneous/loggingdebugging#refused-volunteer-calls)).
+
 ## Call timeout
 
 **Call Timeout** (seconds) on the same dialog controls how long each outdial leg rings before Yap treats it as no-answer and moves to the next step (next volunteer, blasting completion, or voicemail).

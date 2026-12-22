@@ -5,12 +5,14 @@ namespace App\Rehearsal\Scenarios;
 use App\Rehearsal\Outcome;
 use App\Rehearsal\Rehearsal;
 use App\Rehearsal\RehearsalFailed;
+use App\Services\UpgradeService;
 
 /**
  * Admin: System Health is all green after the run: the upgrade advisor
  * (/api/v1/upgrade) is ready with no failing or warning checks, no database
  * upgrade is pending (#1709), and no Twilio webhook returned a 5xx since the
- * rehearsal started (#1686).
+ * rehearsal started (#1686). The alert refused-volunteer raises on purpose
+ * (#1276) is expected.
  */
 class SystemHealthRehearsal extends BaseRehearsalScenario
 {
@@ -30,6 +32,12 @@ class SystemHealthRehearsal extends BaseRehearsalScenario
         $problems = [];
 
         $advisor = $admin->expectOk($admin->get('/api/v1/upgrade'), 'reading the upgrade advisor')->json();
+        $expected = RefusedVolunteerRehearsal::expectedAlert($rehearsal, (array) $advisor);
+        if ($expected !== null) {
+            $outcome->note('System Health shows the alert refused-volunteer causes on purpose; it does not count against this row.');
+            $advisor['checks'] = array_filter((array) $advisor['checks'], fn (array $check) => ($check['id'] ?? '') !== UpgradeService::REFUSED_CALLS_CHECK);
+            $advisor['warnings'] = trim(str_replace($expected, '', (string) ($advisor['warnings'] ?? '')));
+        }
         foreach ((array) ($advisor['checks'] ?? []) as $check) {
             if (in_array($check['status'] ?? '', ['fail', 'warn'], true)) {
                 $problems[] = sprintf('%s: %s — %s', strtoupper($check['status']), $check['label'] ?? $check['id'] ?? '?', $check['message'] ?? '');

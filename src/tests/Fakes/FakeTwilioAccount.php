@@ -33,6 +33,18 @@ class FakeTwilioAccount
     /** The first N conference-list reads throw a Twilio 5xx, like a transient API failure. */
     public int $conferenceReadFailures = 0;
 
+    /** @var array<string, RestException> number => why calls->create to it is refused; '*' for every number */
+    public array $refusedCalls = [];
+
+    /** @var list<string> the numbers calls->create refused, in order */
+    public array $refusedAttempts = [];
+
+    /** @var list<array<string, mixed>> calls($sid)->update([...]) attempts that failed */
+    public array $failedCallUpdates = [];
+
+    /** @var list<string> the options (url, twiml, status) calls($sid)->update() refuses */
+    public array $refusedUpdates = [];
+
     private int $conferenceReadCount = 0;
 
     public function resetConferenceReadCount(): void
@@ -125,6 +137,12 @@ class FakeTwilioAccount
 
             public function create(string $to, string $from, array $options = []): object
             {
+                $refusal = $this->account->refusedCalls[$to] ?? $this->account->refusedCalls['*'] ?? null;
+                if ($refusal !== null) {
+                    $this->account->refusedAttempts[] = $to;
+                    throw $refusal;
+                }
+
                 $sid = 'CA' . Str::uuid()->toString();
                 $record = [
                     'sid' => $sid,
@@ -169,6 +187,11 @@ class FakeTwilioAccount
 
             public function update(array $data): object
             {
+                if (array_intersect(array_keys($data), $this->account->refusedUpdates) !== []) {
+                    $this->account->failedCallUpdates[] = array_merge(['sid' => $this->sid], $data);
+                    throw new RestException('[HTTP 400] Unable to update record: Call is not in-progress. Cannot redirect.', 21220, 400);
+                }
+
                 $this->account->callUpdates[] = array_merge(['sid' => $this->sid], $data);
                 if (isset($this->account->calls[$this->sid])) {
                     foreach ($data as $key => $value) {

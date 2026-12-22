@@ -54,6 +54,17 @@ describe('RehearsalConfig', function () {
             ->toContain('REHEARSAL_SECOND_CALLER_NUMBER is listed in REHEARSAL_PROTECTED_NUMBERS');
     });
 
+    test('the blocked number is optional, never one the rehearsal changes, and must not be one of its own', function () {
+        $with = rehearsalConfig(['blockedNumber' => '+15550001276']);
+
+        expect($with->problems())->toBe([])
+            ->and($with->numbers())->not->toContain('+15550001276')
+            ->and((new App\Rehearsal\Redactor($with))->redact('to +15550001276'))->toBe('to [blockedNumber]')
+            ->and(implode("\n", rehearsalConfig(['blockedNumber' => '5550001276'])->problems()))->toContain('REHEARSAL_BLOCKED_NUMBER must be an E.164 number')
+            ->and(implode("\n", rehearsalConfig(['blockedNumber' => '+15550000004'])->problems()))->toContain('REHEARSAL_BLOCKED_NUMBER must be a number Twilio refuses to call')
+            ->and(implode("\n", rehearsalConfig(['blockedNumber' => '+15550000100', 'protectedNumbers' => ['+15550000100']])->problems()))->toContain('REHEARSAL_BLOCKED_NUMBER must be a number Twilio refuses to call');
+    });
+
     test('reads the second caller from the environment', function () {
         putenv('REHEARSAL_SECOND_CALLER_NUMBER=+1 (555) 000-0005');
         try {
@@ -379,7 +390,7 @@ describe('RehearsalRegistry', function () {
                 expect($all)->toHaveKey($scenario);
             }
         }
-        expect(RehearsalRegistry::ROWS)->toHaveCount(18) // the install, section 2's fourteen, the admin UI, then concurrent and simultaneous callers last
+        expect(RehearsalRegistry::ROWS)->toHaveCount(19) // the install, section 2's fourteen, the admin UI, then concurrent callers, simultaneous callers and refused volunteer last
             ->and(array_key_first(RehearsalRegistry::ROWS))->toBe('install');
     });
 

@@ -24,6 +24,18 @@ use Twilio\Http\Response;
  */
 class FakeTwilioHttpClient implements Client
 {
+    /**
+     * Numbers this account may not call, with the error for each: the magic
+     * numbers of Twilio's own test credentials. No call is created for one, so
+     * no status callback ever follows (#1276).
+     */
+    public const REFUSED_NUMBERS = [
+        '+15005550001' => [21217, 'Phone number +15005550001 does not appear to be valid'],
+        '+15005550002' => [21214, "'To' phone number +15005550002 cannot be reached"],
+        '+15005550003' => [21215, 'Account not authorized to call +15005550003. Perhaps you need to enable some international permissions: https://www.twilio.com/console/voice/calls/geo-permissions/low-risk'],
+        '+15005550004' => [21216, 'Account not allowed to call +15005550004'],
+    ];
+
     private const API_PATH = '#^/2010-04-01/Accounts/(?<account>[^/]+)/(?<rest>.+)$#';
 
     public function __construct(private FakeTwilioStore $store)
@@ -69,6 +81,8 @@ class FakeTwilioHttpClient implements Client
         $rest = $m['rest'];
 
         return match (true) {
+            $rest === 'Calls.json' && $method === 'POST' && isset(self::REFUSED_NUMBERS[$data['To'] ?? ''])
+                => ['calls.create', 400, $this->refusal($data['To'])],
             $rest === 'Calls.json' && $method === 'POST' => ['calls.create', 201, $this->createCall($account, $data)],
             $rest === 'Calls.json' && $method === 'GET' => ['calls.read', 200, $this->readCalls($account, $params)],
             (bool) preg_match('#^Calls/(?<sid>[^/]+)\.json$#', $rest, $c) => $this->callResource($method, $account, $c['sid'], $data, $url),
@@ -141,6 +155,18 @@ class FakeTwilioHttpClient implements Client
         ]);
 
         return $this->callPayload($account, $call);
+    }
+
+    private function refusal(string $number): array
+    {
+        [$code, $message] = self::REFUSED_NUMBERS[$number];
+
+        return [
+            'code' => $code,
+            'message' => $message,
+            'more_info' => "https://www.twilio.com/docs/errors/{$code}",
+            'status' => 400,
+        ];
     }
 
     /** The calls list, filtered by Status, To and From like Twilio's (#1738). */

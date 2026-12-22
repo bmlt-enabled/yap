@@ -18,6 +18,9 @@ use Twilio\Exceptions\RestException;
 
 class UpgradeService extends Service
 {
+    /** The check that lists volunteer calls Twilio refused to place (#1276). */
+    public const REFUSED_CALLS_CHECK = 'twilio_refused_calls';
+
     protected RootServerService $rootServer;
     protected GeocodingService $geocoding;
     protected TimeZoneService $timeZone;
@@ -25,6 +28,7 @@ class UpgradeService extends Service
     protected TwilioService $twilio;
     protected PreflightService $preflight;
     protected TwilioComplianceService $twilioCompliance;
+    protected RefusedCallService $refusedCalls;
 
     public function __construct(
         RootServerService $rootServer,
@@ -34,6 +38,7 @@ class UpgradeService extends Service
         TwilioService $twilio,
         PreflightService $preflight,
         TwilioComplianceService $twilioCompliance,
+        RefusedCallService $refusedCalls,
     ) {
         parent::__construct(App::make(SettingsService::class));
         $this->rootServer = $rootServer;
@@ -43,6 +48,7 @@ class UpgradeService extends Service
         $this->twilio = $twilio;
         $this->preflight = $preflight;
         $this->twilioCompliance = $twilioCompliance;
+        $this->refusedCalls = $refusedCalls;
     }
 
     public function getStatus()
@@ -64,6 +70,12 @@ class UpgradeService extends Service
         }
 
         $warnings = "";
+        $refusedCalls = $this->refusedCalls->summary();
+        if ($refusedCalls !== null) {
+            $warnings = $refusedCalls;
+            $checks[] = UpgradeCheck::warn(self::REFUSED_CALLS_CHECK, 'Twilio calls to volunteers', $refusedCalls)->toArray();
+        }
+
         foreach ($this->settings->minimalRequiredSettings() as $setting) {
             if (!$this->settings->has($setting) || $this->settings->get($setting) === '') {
                 return $this->getState(false, "Missing required setting: " . $setting, $warnings, $checks);

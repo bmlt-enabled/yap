@@ -17,6 +17,7 @@ use App\Services\ConferenceService;
 use App\Services\ConfigService;
 use App\Services\GeocodingService;
 use App\Services\MeetingResultsService;
+use App\Services\RefusedCallService;
 use App\Services\RootServerService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
@@ -43,6 +44,7 @@ class HelplineController extends Controller
     protected TwilioService $twilio;
     protected ConferenceService $conference;
     protected VolunteerClaimService $claims;
+    protected RefusedCallService $refusedCalls;
 
     public function __construct(
         ConfigService    $config,
@@ -55,6 +57,7 @@ class HelplineController extends Controller
         TwilioService $twilio,
         ConferenceService $conference,
         VolunteerClaimService $claims,
+        RefusedCallService $refusedCalls,
     ) {
         $this->config = $config;
         $this->volunteers = $volunteers;
@@ -66,6 +69,7 @@ class HelplineController extends Controller
         $this->twilio = $twilio;
         $this->conference = $conference;
         $this->claims = $claims;
+        $this->refusedCalls = $refusedCalls;
     }
 
     public function search(Request $request)
@@ -400,8 +404,6 @@ class HelplineController extends Controller
     private function conferenceCallback(Request $request, $serviceBodyCallHandling, array $conferences, bool &$reachedOut = false)
     {
         if (count($conferences) > 0) {
-            $sms_body = $this->settings->word('you_have_an_incoming_phoneline_call_from') . " ";
-
             if ($request->has('StatusCallbackEvent') && $request->get('StatusCallbackEvent') == 'participant-join' &&
                 ($request->has('SequenceNumber') && intval($request->get('SequenceNumber')) == 1 )) {
                 $this->call->setConferenceParticipant(
@@ -419,7 +421,8 @@ class HelplineController extends Controller
                         || $request->get('CallStatus') == TwilioCallStatus::COMPLETED
                         || $request->get('CallStatus') == TwilioCallStatus::FAILED
                         || $request->get('CallStatus') == TwilioCallStatus::BUSY ))) {
-                $callConfig = $this->getCallConfig($request, $serviceBodyCallHandling, claim: true);
+                $inProgress = null;
+                $callConfig = $this->getCallConfig($request, $serviceBodyCallHandling, claim: true, inProgress: $inProgress);
                 // Claimed while choosing; any not dialed after all are released
                 // in the finally below, also when something fails before dialing.
                 $notDialed = VolunteerClaimService::numbersToDial($callConfig->volunteer);
@@ -463,38 +466,33 @@ class HelplineController extends Controller
                             }
                             Log::debug("callerNumber: " . $callerNumber . ", callerSid: " . $callerSid);
                             $reachedOut = true;
-                            if ($callConfig->volunteer->phoneNumber == SpecialPhoneNumber::VOICE_MAIL || $callConfig->volunteer->phoneNumber == SpecialPhoneNumber::UNKNOWN) {
-                                Log::debug("Calling voicemail.");
-                                $this->twilio->client()->calls($callerSid)->update(array(
-                                    "method" => "GET",
-                                    "url" => $callConfig->voicemail_url . "&caller_number=" . $callerNumber
-                                ));
-                            } else {
-                                foreach (explode(",", $callConfig->volunteer->phoneNumber) as $volunteer_number) {
-                                    if ($serviceBodyCallHandling->volunteer_sms_notification_enabled) {
-                                        Log::debug("Sending volunteer SMS notification: " . $callConfig->volunteer->phoneNumber);
-                                        $dialbackString = $this->call->getDialbackString($callerSid, $callConfig->options['callerId'], SmsDialbackOptions::VOLUNTEER_NOTIFICATION);
-                                        $this->twilio->client()->messages->create(
-                                            $volunteer_number,
-                                            array(
-                                                "body" => sprintf("%s %s. %s", $sms_body, $callerNumber, $dialbackString),
-                                                "from" => $callConfig->options['callerId']
-                                            )
-                                        );
-                                    }
-
-                                    Log::debug("Calling: " . $callConfig->volunteer->phoneNumber);
-                                    $this->call->insertCallEventRecord(EventId::VOLUNTEER_DIALED, (object)['to_number' => $volunteer_number]);
-                                    $this->twilio->client()->calls->create(
-                                        $volunteer_number,
-                                        $callConfig->options['callerId'],
-                                        $callConfig->options
-                                    );
-                                    $index = array_search($volunteer_number, $notDialed, true);
-                                    if ($index !== false) {
-                                        unset($notDialed[$index]);
-                                    }
+                            // Twilio can refuse a call outright (#1276). No leg exists then, so no
+                            // status callback will ever move this caller on: do it here, until a
+                            // volunteer's phone rings or there is only voicemail left.
+                            $refused = [];
+                            while (true) {
+                                if ($callConfig->volunteer->phoneNumber == SpecialPhoneNumber::VOICE_MAIL || $callConfig->volunteer->phoneNumber == SpecialPhoneNumber::UNKNOWN) {
+                                    Log::debug("Calling voicemail.");
+                                    $this->twilio->sendToVoicemail($callerSid, $callConfig->voicemail_url . "&caller_number=" . $callerNumber);
+                                    break;
                                 }
+
+                                if ($this->dialVolunteers($callConfig, $serviceBodyCallHandling, $callerSid, $callerNumber, $notDialed) > 0) {
+                                    break;
+                                }
+
+                                $this->claims->release($serviceBodyCallHandling->service_body_id, array_values($notDialed), $callConfig->dial_id);
+                                $refused = array_merge($refused, array_values($notDialed), [$callConfig->volunteer->phoneNumber]);
+                                $notDialed = [];
+                                $callConfig = $this->getCallConfig(
+                                    $request,
+                                    $serviceBodyCallHandling,
+                                    claim: true,
+                                    refused: $refused,
+                                    tracker: $callConfig->volunteer_routing_params->tracker + 1,
+                                    inProgress: $inProgress,
+                                );
+                                $notDialed = VolunteerClaimService::numbersToDial($callConfig->volunteer);
                             }
                         } catch (TwilioException $e) {
                             Log::critical($e);
@@ -525,6 +523,69 @@ class HelplineController extends Controller
         }
 
         return response([])->header("Content-Type", "application/json");
+    }
+
+    /**
+     * Ring every number of $callConfig's volunteer (several when blasting).
+     * One Twilio refuses is recorded like a failed call, raises an alert, and
+     * does not keep the others from ringing (#1276).
+     *
+     * @param list<string> $notDialed the numbers to ring; each one that rings is taken out
+     * @return int how many phones ring
+     */
+    private function dialVolunteers($callConfig, $serviceBodyCallHandling, $callerSid, $callerNumber, array &$notDialed): int
+    {
+        $dialed = [];
+        foreach ($notDialed as $index => $volunteer_number) {
+            if ($serviceBodyCallHandling->volunteer_sms_notification_enabled) {
+                Log::debug("Sending volunteer SMS notification: " . $volunteer_number);
+                $dialbackString = $this->call->getDialbackString($callerSid, $callConfig->options['callerId'], SmsDialbackOptions::VOLUNTEER_NOTIFICATION);
+                try {
+                    $this->twilio->client()->messages->create(
+                        $volunteer_number,
+                        array(
+                            "body" => sprintf(
+                                "%s %s. %s",
+                                $this->settings->word('you_have_an_incoming_phoneline_call_from') . " ",
+                                $callerNumber,
+                                $dialbackString
+                            ),
+                            "from" => $callConfig->options['callerId']
+                        )
+                    );
+                } catch (TwilioException $e) {
+                    // The text only announces the call, which can still go through.
+                    Log::error("Could not text volunteer {$volunteer_number} about the call: " . $e->getMessage());
+                }
+            }
+
+            Log::debug("Calling: " . $volunteer_number);
+            $this->call->insertCallEventRecord(EventId::VOLUNTEER_DIALED, (object)['to_number' => $volunteer_number]);
+            try {
+                $this->twilio->client()->calls->create(
+                    $volunteer_number,
+                    $callConfig->options['callerId'],
+                    $callConfig->options
+                );
+                $dialed[] = $volunteer_number;
+                unset($notDialed[$index]);
+            } catch (TwilioException $e) {
+                Log::critical("Twilio refused the call to volunteer {$volunteer_number}: {$e->getCode()} {$e->getMessage()}");
+                $this->call->insertCallEventRecord(
+                    EventId::VOLUNTEER_NUMBER_BAD,
+                    (object)['to_number' => $volunteer_number, 'error' => $e->getMessage(), 'code' => $e->getCode()]
+                );
+                $this->refusedCalls->refused($volunteer_number, $e);
+            }
+        }
+        $this->refusedCalls->accepted($dialed);
+
+        if ($serviceBodyCallHandling->call_strategy == CycleAlgorithm::BLASTING) {
+            // Only the phones that ring report back: voicemail waits for those alone.
+            session()->put('no_answer_max', count($dialed));
+        }
+
+        return count($dialed);
     }
 
     private function getWebhookUrl(Request $request)
@@ -567,10 +628,20 @@ class HelplineController extends Controller
      * sees them as taken (#540). The claim is made as dial $config->dial_id,
      * which the legs' status callback carries back. The caller must dial them,
      * or release the claim.
+     *
+     * After Twilio refused a call (#1276), $refused holds the numbers it
+     * refused for this caller and $tracker where to carry on. $inProgress
+     * keeps Twilio's list of calls, so a request asks for it only once.
      */
-    private function getCallConfig($request, $serviceBodyCallHandling, bool $claim = false)
-    {
-        $tracker = !$request->has("tracker") ? 0 : $request->get("tracker");
+    private function getCallConfig(
+        $request,
+        $serviceBodyCallHandling,
+        bool $claim = false,
+        array $refused = [],
+        ?int $tracker = null,
+        ?array &$inProgress = null,
+    ) {
+        $tracker ??= !$request->has("tracker") ? 0 : $request->get("tracker");
 
         $caller_id = $this->call->getOutboundDialingCallerId($serviceBodyCallHandling);
 
@@ -600,14 +671,15 @@ class HelplineController extends Controller
         $serviceBodyId = $serviceBodyCallHandling->service_body_id;
         $choose = fn () => $this->volunteers->getHelplineVolunteer(
             $config->volunteer_routing_params,
-            function () use ($serviceBodyId) {
-                $busy = $this->twilio->busyNumbers();
+            function () use ($serviceBodyId, &$inProgress) {
+                $busy = $inProgress ??= $this->twilio->busyNumbers();
                 foreach ($this->claims->claimedNumbers($serviceBodyId) as $number => $otherEnds) {
                     $busy[$number] ??= $otherEnds;
                 }
 
                 return $busy;
-            }
+            },
+            $refused
         );
         $dialId = $claim ? VolunteerClaimService::newDialId() : null;
         $volunteer = !$claim ? $choose() : $this->claims->whileChoosing($serviceBodyId, function (bool $locked) use ($choose, $serviceBodyId, $serviceBodyCallHandling, $dialId) {

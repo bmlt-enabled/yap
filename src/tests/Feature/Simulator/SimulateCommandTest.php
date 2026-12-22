@@ -184,6 +184,7 @@ test('a scenario that seeds the helpline passes', function (string $scenario) {
     'caller-hangup-before-accept',
     'concurrent-callers',
     'simultaneous-callers',
+    'refused-volunteer',
     'voicemail-notifications',
     'dialback',
     'sms-helpline',
@@ -211,7 +212,7 @@ test('voicemail email is captured with the recording, downloaded with Basic Auth
 test('--list shows every scenario', function () {
     $output = simulate(['--list' => true]);
 
-    expect(ScenarioRegistry::all())->toHaveCount(19);
+    expect(ScenarioRegistry::all())->toHaveCount(20);
     foreach (ScenarioRegistry::all() as $name => $scenario) {
         expect($output)->toMatch('/^\s+' . preg_quote($name, '/') . '\s+' . preg_quote($scenario->description(), '/') . '$/m');
     }
@@ -220,7 +221,7 @@ test('--list shows every scenario', function () {
 test('running every scenario skips the ones that need a service body or --seed', function () {
     $output = simulate();
 
-    foreach (['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'simultaneous-callers', 'voicemail-notifications', 'dialback'] as $helpline) {
+    foreach (['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'simultaneous-callers', 'refused-volunteer', 'voicemail-notifications', 'dialback'] as $helpline) {
         expect($output)->toMatch("/^SKIP {$helpline}: pass --service-body/m");
     }
     expect($output)->toMatch('/^SKIP sms-helpline: pass --seed/m');
@@ -293,9 +294,10 @@ test('the fake account lists calls by status, as the busy-volunteer check reads 
 
 test('every helpline scenario passes when they run one after another', function () {
     expect(simulate([
-        'scenarios' => ['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'simultaneous-callers', 'voicemail-notifications', 'dialback', 'sms-helpline'],
+        'scenarios' => ['helpline-volunteer', 'gender-routing', 'call-blasting', 'caller-hangup-before-accept', 'concurrent-callers', 'simultaneous-callers', 'refused-volunteer', 'voicemail-notifications', 'dialback', 'sms-helpline'],
         '--service-body' => '1006',
         '--seed' => true,
     ]))->toContain('PASS concurrent-callers')
-        ->toContain('PASS simultaneous-callers');
+        ->toContain('PASS simultaneous-callers')
+        ->toContain('PASS refused-volunteer');
 });
