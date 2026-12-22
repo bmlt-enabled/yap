@@ -895,6 +895,7 @@ class CallFlowController extends Controller
                 $volunteer_routing_parameters->tracker = $tracker;
                 $volunteer_routing_parameters->cycle_algorithm = $serviceBodyCallHandling->sms_strategy;
                 $volunteer_routing_parameters->volunteer_type = VolunteerType::SMS;
+                $volunteer_routing_parameters->dialed_from = $request->get('To');
                 $phone_numbers = explode(
                     ',',
                     $this->volunteers->getHelplineVolunteer($volunteer_routing_parameters)->phoneNumber

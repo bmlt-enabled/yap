@@ -18,7 +18,7 @@ class Redactor
 
     public function __construct(RehearsalConfig $config)
     {
-        foreach ($config->numbers() as $role => $number) {
+        foreach ($config->numbers() + ['blockedNumber' => $config->blockedNumber] as $role => $number) {
             if ($number === '') {
                 continue;
             }

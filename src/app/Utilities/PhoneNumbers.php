@@ -15,6 +15,9 @@ class PhoneNumbers
     /** E.164 country codes are one to three digits. */
     private const MAX_COUNTRY_CODE_DIGITS = 3;
 
+    /** The country code an E.164 number starts with: the one- and two-digit codes, else three digits. */
+    private const COUNTRY_CODE = '/^(?:[17]|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|[2-9]\d{2})/';
+
     /**
      * Whether $configured and the E.164 number $e164 are the same phone.
      *
@@ -107,6 +110,81 @@ class PhoneNumbers
         }
 
         return false;
+    }
+
+    /**
+     * Whether $a and $b, both as an admin typed them, are the same phone
+     * ("(555) 111-0000" and "+1 555 111 0000"). $homes is as for same(): the
+     * number they are dialed from decides the country of one in national format.
+     *
+     * @param iterable<string> $homes
+     */
+    public static function sameConfigured(?string $a, ?string $b, iterable $homes = []): bool
+    {
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (trim($a) === trim($b)) {
+            return trim($a) !== '';
+        }
+
+        [$aNumber, $aInternational] = self::parse($a);
+        [$bNumber, $bInternational] = self::parse($b);
+        if ($aNumber === '' || $bNumber === '') {
+            return false;
+        }
+        if ($aNumber === $bNumber) {
+            // The same digits with a "+" and without: the one without is only
+            // the same phone if it starts with the country code it is dialed
+            // in. "(475) 234-5678" on a US helpline is not "+47 52 34 56 78".
+            return $aInternational === $bInternational || self::startsWithHomeCountry($aNumber, $homes);
+        }
+
+        return (!$aInternational && self::same($aNumber, '+' . $bNumber, $homes))
+            || (!$bInternational && self::same($bNumber, '+' . $aNumber, $homes));
+    }
+
+    /**
+     * Whether $digits start with the country code of one of $homes, or there
+     * is no usable home to tell by.
+     *
+     * @param iterable<string> $homes
+     */
+    private static function startsWithHomeCountry(string $digits, iterable $homes): bool
+    {
+        $known = false;
+        foreach ($homes as $home) {
+            $home = self::digits((string) $home);
+            if (preg_match(self::COUNTRY_CODE, $home, $match) !== 1) {
+                continue;
+            }
+            $known = true;
+            if (str_starts_with($digits, $match[0])) {
+                return true;
+            }
+        }
+
+        return !$known;
+    }
+
+    /**
+     * The digits of a number as an admin typed it, without its extension, "+",
+     * "00" or trunk prefix, and whether it was written with its country code.
+     *
+     * @return array{string, bool}
+     */
+    private static function parse(string $configured): array
+    {
+        $number = self::withoutExtension($configured);
+        $digits = self::digits($number);
+        if (str_starts_with($number, '+')) {
+            return [$digits, true];
+        }
+        if (str_starts_with($digits, '00')) {
+            return [substr($digits, 2), true];
+        }
+
+        return [ltrim($digits, '0'), false];
     }
 
     /** The number, up to the first character that is not a digit or its punctuation. */

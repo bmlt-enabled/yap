@@ -247,7 +247,7 @@ MAILPIT_URL="http://${LOCAL_HOST}:${REHEARSAL_MAILPIT_PORT:-8025}"
 redact() {
     perl -e '
         my @pairs;
-        for my $var (qw(REHEARSAL_HELPLINE_NUMBER REHEARSAL_CALLER_NUMBER REHEARSAL_VOLUNTEER_MALE_NUMBER REHEARSAL_VOLUNTEER_FEMALE_NUMBER REHEARSAL_SECOND_CALLER_NUMBER)) {
+        for my $var (qw(REHEARSAL_HELPLINE_NUMBER REHEARSAL_CALLER_NUMBER REHEARSAL_VOLUNTEER_MALE_NUMBER REHEARSAL_VOLUNTEER_FEMALE_NUMBER REHEARSAL_SECOND_CALLER_NUMBER REHEARSAL_BLOCKED_NUMBER)) {
             my $n = $ENV{$var} // ""; $n =~ s/^\+//; next if $n eq "";
             (my $label = $var) =~ s/^REHEARSAL_//;
             push @pairs, ["+$n", "[$label]"], ["%2B$n", "[$label]"], [$n, "[$label]"];

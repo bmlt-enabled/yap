@@ -50,6 +50,8 @@ class RehearsalConfig
         public string $volunteerFemale = '',
         public array $protectedNumbers = [],
         public string $secondCaller = '',
+        /** A number the Twilio account may not call, for refused-volunteer. Not ours: never looked up or repointed. */
+        public string $blockedNumber = '',
         public int $serviceBodyId = 1006,
         public string $zip = '14456',
         public string $city = 'Geneva',
@@ -126,6 +128,7 @@ class RehearsalConfig
             volunteerMale: self::normalize($env('REHEARSAL_VOLUNTEER_MALE_NUMBER')),
             volunteerFemale: self::normalize($env('REHEARSAL_VOLUNTEER_FEMALE_NUMBER')),
             secondCaller: self::normalize($env('REHEARSAL_SECOND_CALLER_NUMBER')),
+            blockedNumber: self::normalize($env('REHEARSAL_BLOCKED_NUMBER')),
             // An entry with no digits stays as written, so problems() refuses
             // it instead of it silently protecting nothing.
             protectedNumbers: array_values(array_filter(array_map(
@@ -235,6 +238,17 @@ class RehearsalConfig
             foreach ($this->protectedNumbers as $protected) {
                 if (self::sameNumber($number, $protected)) {
                     $problems[] = "{$env} is listed in REHEARSAL_PROTECTED_NUMBERS; the rehearsal never touches a protected number.";
+                }
+            }
+        }
+        if ($this->blockedNumber !== '') {
+            if (!preg_match('/^\+[1-9]\d{6,14}$/', $this->blockedNumber)) {
+                $problems[] = 'REHEARSAL_BLOCKED_NUMBER must be an E.164 number like +15551234567.';
+            }
+            foreach ([...array_values($this->numbers()), ...$this->protectedNumbers] as $other) {
+                if (self::sameNumber($this->blockedNumber, $other)) {
+                    $problems[] = 'REHEARSAL_BLOCKED_NUMBER must be a number Twilio refuses to call, not one of the rehearsal\'s own or protected numbers.';
+                    break;
                 }
             }
         }

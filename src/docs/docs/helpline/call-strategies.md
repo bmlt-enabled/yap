@@ -18,6 +18,10 @@ For a video walkthrough, see [Call Blasting and other Call Strategies Explained]
 | **Blasting, Then Voicemail** | Ring **all** active volunteers at the same time. The first person to answer takes the call. If nobody answers within the configured timeout, send the caller to voicemail. |
 | **Random Loop Once, Then Voicemail** | Randomize the list once for this call, then dial through that order one time. If no one answers, go to voicemail. |
 
+## Volunteers listed more than once
+
+Yap calls and texts a volunteer once per step, even if they are on shift more than once right now: on two overlapping shifts, or listed on their own and also in a [volunteer group](./volunteer-groups). Numbers are compared ignoring formatting, so `(555) 111-2222` and `+15551112222` count as one volunteer. The first entry in the list decides their place in the order. This applies to every call strategy, to SMS volunteer routing, and to the texts about a voicemail: a responder who is also a primary contact gets one.
+
 ## Volunteers already on a call
 
 Before each dial, Yap lists the calls in progress on your Twilio account. A volunteer whose number is on one of them (to or from) is skipped: Yap doesn't ring them, doesn't text them the incoming-call SMS, and moves on to the next volunteer. Numbers are compared ignoring formatting, so `(555) 111-2222` matches `+15551112222`. There is no setting for this.
@@ -39,6 +43,16 @@ Twilio lists a volunteer's call as in progress only once they answer. So that tw
 Claims are kept per service body. A volunteer listed under two service bodies can still be rung by a caller of each at the same moment; once they answer either call, both service bodies skip them, because the in-progress check covers the whole Twilio account.
 
 Claims and their lock are kept in the same cache store as the call-session locks, `SESSION_BLOCK_STORE` (Laravel's default cache store, `file`, when it is unset). With several web servers that store must be shared, for example `SESSION_BLOCK_STORE=redis`, or two servers can each ring the same volunteer (see [Setup](../general/01-setup.md)). If the store or its lock can't be used, Yap logs a warning and dials as before, without claiming or freeing anyone; claims it already holds expire on their own.
+
+## When Twilio refuses to call a volunteer
+
+Twilio can refuse to place a call at all: the number is invalid, its country is switched off under **Voice → Settings → Geo permissions**, or the account may not make calls. The volunteer's phone never rings. Yap then goes on at once, as if that call had failed:
+
+- **Linear / Random**: the next volunteer is dialed. When no one is left, the caller goes to voicemail. This includes the **Loop Forever** strategies if Twilio refuses every volunteer on shift, since looping would never reach anyone.
+- **Blasting**: the refused numbers are left out. If Twilio refuses them all, the caller goes to voicemail straight away.
+- If Twilio refuses to send the caller to voicemail too, the caller hears goodbye and the call ends.
+
+The call's report shows **Volunteer Number is Bad** for the refused number, and an alert shows on the **Dashboard** and under **System Health** (see [Refused volunteer calls](../miscellaneous/loggingdebugging#refused-volunteer-calls)).
 
 ## Call timeout
 
