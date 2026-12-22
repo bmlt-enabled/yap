@@ -1,6 +1,7 @@
 <?php
 
 use App\Constants\VolunteerType;
+use App\Rehearsal\RehearsalConfig;
 use App\Rehearsal\Robot\Robot;
 use App\Rehearsal\Telephony\MessageInfo;
 use App\Rehearsal\Telephony\Telephony;
@@ -1172,6 +1173,39 @@ test('--geocoding-rows runs the rows that geocode, along with any scenario given
     preg_match_all('/^### `([a-z-]+)`/m', rehearsalReport(), $ran);
     expect($ran[1])->toBe(['install', 'meeting-search', 'voice-location-search', 'sms-meeting-search',
         'voicemail-notifications', 'admin-voicemail', 'admin-reports', 'system-health']);
+});
+
+test('the run waits after each change to the helpline\'s webhook, and skips a change that changes nothing', function () {
+    fakeStaging();
+    $placed = 0;
+    $this->world->onPlace(function (string $sid) use (&$placed) {
+        if ($placed++ === 0) {
+            $this->world->setStatus($sid, 'busy'); // the blocklisted call is rejected
+        } else {
+            $this->world->heard($sid, R_MENU);
+        }
+    });
+    runRehearsal(['scenarios' => ['blocklist'], '--no-retry' => true]);
+
+    expect(rehearsalReport())->toContain('### `blocklist` — ✅ pass');
+    // blocklist points the helpline twice, with a different blocklist each time.
+    $helplineUpdates = array_filter($this->world->numberUpdates, fn ($u) => str_contains($u['fields']['voiceUrl'] ?? '', 'override_blocklist'));
+    expect($helplineUpdates)->toHaveCount(2);
+    // One wait per change to the helpline, and none for the other numbers.
+    $allHelplineUpdates = array_filter($this->world->numberUpdates, fn ($u) => $u['sid'] === $this->world->numbers[R_HELPLINE]->sid && !str_starts_with($u['fields']['voiceUrl'] ?? '', 'https://original.example/'));
+    Sleep::assertSlept(fn ($duration) => (int) $duration->totalSeconds === 10, count($allHelplineUpdates));
+});
+
+test('the wait after a helpline change can be set, or turned off with 0', function () {
+    putenv('REHEARSAL_NUMBER_SETTLE_SECONDS=0');
+    try {
+        expect(RehearsalConfig::fromEnvironment()->numberSettleSeconds)->toBe(0);
+        putenv('REHEARSAL_NUMBER_SETTLE_SECONDS=-3');
+        expect(RehearsalConfig::fromEnvironment()->numberSettleSeconds)->toBe(0);
+    } finally {
+        putenv('REHEARSAL_NUMBER_SETTLE_SECONDS');
+    }
+    expect(RehearsalConfig::fromEnvironment()->numberSettleSeconds)->toBe(10);
 });
 
 // --- concurrent-callers ---------------------------------------------------------
