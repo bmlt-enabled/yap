@@ -7,6 +7,7 @@ use App\Constants\VolunteerResponderOption;
 use App\Exceptions\NoVolunteersException;
 use App\Services\CallService;
 use App\Services\ConfigService;
+use App\Services\RecordingCredentialsService;
 use App\Services\RootServerService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
@@ -26,6 +27,7 @@ class VoicemailController extends Controller
     protected RootServerService $rootServer;
     protected TwilioService $twilio;
     protected CallService $call;
+    protected RecordingCredentialsService $recordingCredentials;
 
     public function __construct(
         ConfigService $config,
@@ -34,7 +36,8 @@ class VoicemailController extends Controller
         SettingsService $settings,
         RootServerService $rootServer,
         TwilioService $twilio,
-        CallService $call
+        CallService $call,
+        RecordingCredentialsService $recordingCredentials
     ) {
         $this->config = $config;
         $this->voicemail = $voicemail;
@@ -43,6 +46,7 @@ class VoicemailController extends Controller
         $this->rootServer = $rootServer;
         $this->twilio = $twilio;
         $this->call = $call;
+        $this->recordingCredentials = $recordingCredentials;
     }
 
     public function start(Request $request)
@@ -79,7 +83,10 @@ class VoicemailController extends Controller
     {
         $this->call->insertCallEventRecord(
             EventId::VOICEMAIL,
-            (object)['url' => $request->has('RecordingUrl') ? $request->get('RecordingUrl') : null]
+            (object)[
+                'url' => $request->has('RecordingUrl') ? $request->get('RecordingUrl') : null,
+                'source' => $this->recordingCredentials->sourceOfCurrentCall(),
+            ]
         );
         $callSid = $request->get('CallSid');
         $recordingUrl = $request->get('RecordingUrl');

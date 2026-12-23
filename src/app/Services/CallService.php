@@ -152,7 +152,7 @@ class CallService extends Service
             $this->settings->word('from_the_caller'),
             $callerNumber,
             $this->settings->word('voicemail'),
-            htmlspecialchars(MediaController::proxyUrl($recordingUrl), ENT_QUOTES),
+            htmlspecialchars($this->recordingLink($recordingUrl), ENT_QUOTES),
             $this->settings->word('listen_to_message'),
             $dialbackString
         );
@@ -169,8 +169,16 @@ class CallService extends Service
             $this->settings->word('from_the_caller'),
             $callerNumber,
             $this->settings->word('voicemail'),
-            MediaController::proxyUrl($recordingUrl),
+            $this->recordingLink($recordingUrl),
             $dialbackString
+        );
+    }
+
+    private function recordingLink($recordingUrl): string
+    {
+        return MediaController::proxyUrl(
+            $recordingUrl,
+            App::make(RecordingCredentialsService::class)->sourceOfCurrentCall()
         );
     }
 

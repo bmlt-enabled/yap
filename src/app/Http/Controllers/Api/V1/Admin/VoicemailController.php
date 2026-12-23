@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\MediaController;
 use App\Repositories\VoicemailRepository;
 use App\Services\AuthorizationService;
+use App\Services\RecordingCredentialsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -113,12 +114,17 @@ class VoicemailController extends Controller
             return response()->json(['message' => 'Not authorized'], 403);
         }
 
-        $voicemails = array_map(function ($voicemail) {
+        $credentials = app(RecordingCredentialsService::class);
+        $sources = [];
+        $voicemails = array_map(function ($voicemail) use ($serviceBodyId, $credentials, &$sources) {
             // Twilio enforces HTTP Basic Auth on recordings, so the SPA plays
             // them through the signed /media proxy rather than the raw URL.
             $meta = is_string($voicemail['meta'] ?? null) ? json_decode($voicemail['meta']) : null;
+            // Voicemails from before #1744 didn't record their source.
+            $source = is_int($meta->source ?? null) ? $meta->source : $serviceBodyId;
+            $sources[$source] ??= $credentials->sourceFor($source);
             $voicemail['recording_url'] = isset($meta->url) && is_string($meta->url)
-                ? MediaController::proxyUrl($meta->url)
+                ? MediaController::proxyUrl($meta->url, $sources[$source])
                 : null;
             return $voicemail;
         }, $this->voicemailRepository->get($serviceBodyId));
