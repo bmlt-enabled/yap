@@ -39,7 +39,7 @@ class ReportsService extends Service
         } elseif ($recurse) {
             return $this->rootServerService->getServiceBodiesForUserRecursively($serviceBodyId);
         } else {
-            return [$serviceBodyId];
+            return [intval($serviceBodyId)];
         }
     }
 

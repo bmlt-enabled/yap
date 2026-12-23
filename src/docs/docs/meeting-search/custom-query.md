@@ -9,7 +9,7 @@ For example say you want to always use the service body id for making queries, y
 
 `static $custom_query="&services[]={SETTING_SERVICE_BODY_ID}"`
 
-Because there is a setting called `service_body_id` already and assuming you had overridden it, meeting searches will now send a query to the BMLT and return accordingly.
+Because there is a setting called `service_body_id` already and assuming you had overridden it, meeting searches will now send a query to the BMLT and return accordingly.  Only settings shown on the **Settings** page of the admin portal can be used this way.
 
 You could have also hardcoded it if you wanted.  Like any other variable, you can set this on the querystring as a session wide override.
 
