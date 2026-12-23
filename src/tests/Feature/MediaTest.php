@@ -201,3 +201,26 @@ test('media proxy does not retry other credentials when the recording is missing
     $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACone")))->assertStatus(502);
     Http::assertSentCount(1);
 });
+
+test('media proxy never uses twilio credentials for anything but a recording', function (string $url) {
+    configureServiceBodyTwilio(1, "ACone", "token-one");
+    fakeTwilioMediaAccepting("ACone:token-one");
+
+    $this->get(MediaController::proxyUrl($url))->assertStatus(403);
+    Http::assertNothingSent();
+})->with([
+    "call log" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Calls",
+    "one call" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Calls/CA123",
+    "account" => "https://api.twilio.com/2010-04-01/Accounts/ACone",
+    "recording list" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings",
+    "recording subresource" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123/Transcriptions",
+    "query string hiding the .mp3 suffix" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123.json?x=",
+    "query string on a recording" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123?x=",
+    "fragment" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Calls.json#/Recordings/RE123",
+    "path traversal" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/../Calls",
+    "encoded path traversal" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123%2F..%2F..%2FCalls",
+    "second account in the path" => "https://api.twilio.com/2010-04-01/Accounts/ACtwo/Accounts/ACone/Recordings/RE123",
+    "user info" => "https://user@api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123",
+    "other port" => "https://api.twilio.com:8443/2010-04-01/Accounts/ACone/Recordings/RE123",
+    "newline inside" => "https://api.twilio.com/2010-04-01/Accounts/ACone/Recordings/RE123\nRE456",
+]);

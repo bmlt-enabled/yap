@@ -25,18 +25,21 @@ use Illuminate\Support\Facades\URL;
  * The endpoint is public (recipients of voicemail notifications are not logged
  * in) but is protected by a Laravel signed URL: the `recording` parameter is
  * HMAC-signed with the app key, so it cannot be tampered with or forged to
- * proxy an arbitrary URL. As defense-in-depth the recording host is also
- * restricted to Twilio.
+ * proxy an arbitrary URL. The signature only proves that Yap built the link,
+ * and the URL in it came from a webhook, so anything that isn't exactly a
+ * Twilio recording is refused before any credentials are used.
  *
  * This is not a Twilio webhook, so it sits outside the twilio.signature
  * middleware group in routes/web.php.
  */
 class MediaController extends Controller
 {
-    // Twilio serves stored recordings from this host. RecordingUrl values in
-    // webhook callbacks look like:
+    // RecordingUrl values in webhook callbacks look like:
     //   https://api.twilio.com/2010-04-01/Accounts/AC.../Recordings/RE...
-    private const TWILIO_MEDIA_HOST = "api.twilio.com";
+    // The whole URL has to match: this endpoint holds the credentials of every
+    // service body's account, which open far more than recordings.
+    private const RECORDING_URL_PATTERN =
+        '~^https://api\.twilio\.com/2010-04-01/Accounts/(?<account>AC[0-9A-Za-z]+)/Recordings/RE[0-9A-Za-z]+$~D';
 
     public const FAKE_RECORDING_BODY = "FAKE-TWILIO-RECORDING";
 
@@ -70,16 +73,14 @@ class MediaController extends Controller
 
         $recordingUrl = $request->query("recording");
         if (!is_string($recordingUrl)
-            || $recordingUrl === ""
-            || parse_url($recordingUrl, PHP_URL_SCHEME) !== "https"
-            || parse_url($recordingUrl, PHP_URL_HOST) !== self::TWILIO_MEDIA_HOST) {
-            abort(403, "Unsupported media host.");
+            || !preg_match(self::RECORDING_URL_PATTERN, $recordingUrl, $matches)) {
+            abort(403, "Unsupported media URL.");
         }
 
         $mediaUrl = sprintf("%s.mp3", $recordingUrl);
         $response = FakeTwilioStore::enabled()
             ? $this->fakeRecording($mediaUrl)
-            : $this->fetchRecording($recordingUrl, $mediaUrl);
+            : $this->fetchRecording($matches["account"], $mediaUrl);
 
         if (!$response->successful()) {
             Log::error(sprintf(
@@ -100,10 +101,10 @@ class MediaController extends Controller
      * Fetch the recording, moving on to the next credentials only when Twilio
      * rejects the current ones.
      */
-    private function fetchRecording(string $recordingUrl, string $mediaUrl): Response
+    private function fetchRecording(string $accountSid, string $mediaUrl): Response
     {
-        foreach ($this->credentialsFor($recordingUrl) as [$accountSid, $authToken]) {
-            $response = Http::withBasicAuth($accountSid, $authToken)->get($mediaUrl);
+        foreach ($this->credentialsFor($accountSid) as [$username, $authToken]) {
+            $response = Http::withBasicAuth($username, $authToken)->get($mediaUrl);
             if (!in_array($response->status(), [401, 403], true)) {
                 break;
             }
@@ -113,9 +114,10 @@ class MediaController extends Controller
     }
 
     /**
-     * The credentials to try for a recording, best match first. Whoever opens
-     * the link has no call session, so service body overrides aren't loaded
-     * (#1744); the owning account is read from the signed recording URL instead.
+     * The credentials to try for an account's recording, best match first.
+     * Whoever opens the link has no call session, so service body overrides
+     * aren't loaded (#1744); the owning account comes from the signed recording
+     * URL instead.
      *
      * Two service bodies can hold different tokens for one account, e.g. when
      * only one was updated after a rotation, so every match is a candidate. The
@@ -124,18 +126,12 @@ class MediaController extends Controller
      *
      * @return non-empty-list<array{string, string}>
      */
-    private function credentialsFor(string $recordingUrl): array
+    private function credentialsFor(string $accountSid): array
     {
         $default = [
             (string) $this->settings->get("twilio_account_sid"),
             (string) $this->settings->get("twilio_auth_token"),
         ];
-
-        $path = (string) parse_url($recordingUrl, PHP_URL_PATH);
-        if (!preg_match('~/Accounts/([^/]+)/~', $path, $matches)) {
-            return [$default];
-        }
-        $accountSid = $matches[1];
 
         $credentials = [];
         foreach (ConfigData::getAllServiceBodyConfiguration() as $row) {
