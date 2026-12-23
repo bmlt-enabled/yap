@@ -4,6 +4,7 @@ use App\Constants\EventId;
 use App\Models\ConfigData;
 use App\Models\RecordEvent;
 use App\Models\User;
+use App\Services\FakeTwilio\FakeTwilioStore;
 use App\Services\RecordingCredentialsService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
@@ -279,6 +280,25 @@ test('an old voicemail cannot delete a recording another service body stored fir
     $bulk ? $response->assertJsonPath('deleted', []) : $response->assertStatus(422);
     expect($deletes->getArrayCopy())->toBe([]);
 })->with(['one' => false, 'selected' => true]);
+
+test('an old voicemail without usable credentials does not stop other deletes when config.php has none', function () {
+    config(['twilio.fake_mode' => true]);
+    app()->forgetInstance(TwilioService::class);
+    sourceConfigAccount('', '');
+    sourceCredentials(SOURCE_PARENT, 'ACaaa', 'token-a');
+    $new = json_encode(['url' => SOURCE_RECORDING_A, 'source' => SOURCE_PARENT]);
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_A, $new, null);
+    RecordEvent::generate('CA2', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_B]), null);
+    RecordEvent::generate('CA3', EventId::VOICEMAIL, now(), SOURCE_A, $new, null);
+
+    deleteVoicemail('CA2', false)->assertStatus(422);
+    $this->postJson('/api/v1/voicemail/delete?serviceBodyId=' . SOURCE_A, ['callsids' => ['CA1', 'CA2', 'CA3']])
+        ->assertOk()
+        ->assertJsonPath('deleted', ['CA1', 'CA3'])
+        ->assertJsonPath('failed.0.callsid', 'CA2');
+
+    expect((new FakeTwilioStore())->requests(0, 'recordings.delete'))->toHaveCount(2);
+});
 
 test('a url that /media refuses is never deleted', function (string $url, bool $bulk) {
     sourceConfigAccount('ACbbb', 'token-b');

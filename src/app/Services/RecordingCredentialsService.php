@@ -94,7 +94,7 @@ class RecordingCredentialsService extends Service
     {
         $default = $this->defaultCredentials();
         if ($source === self::CONFIG) {
-            return [$default];
+            return in_array('', $default, true) ? [] : [$default];
         }
 
         $configured = $this->configured();
