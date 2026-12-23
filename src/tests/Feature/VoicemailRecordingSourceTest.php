@@ -6,6 +6,7 @@ use App\Models\RecordEvent;
 use App\Models\User;
 use App\Services\FakeTwilio\FakeTwilioStore;
 use App\Services\RecordingCredentialsService;
+use App\Services\SessionService;
 use App\Services\SettingsService;
 use App\Services\TwilioService;
 use App\Structures\Settings;
@@ -280,6 +281,36 @@ test('an old voicemail cannot delete a recording another service body stored fir
     $bulk ? $response->assertJsonPath('deleted', []) : $response->assertStatus(422);
     expect($deletes->getArrayCopy())->toBe([]);
 })->with(['one' => false, 'selected' => true]);
+
+test('a voicemail names the service body its token came from, not another with the same token', function (bool $siblingFirst) {
+    foreach ($siblingFirst ? [SOURCE_A, SOURCE_PARENT] : [SOURCE_PARENT, SOURCE_A] as $serviceBodyId) {
+        sourceCredentials($serviceBodyId, 'ACaaa', 'token-a');
+    }
+    // B inherits from the parent.
+    completeVoicemail(['service_body_id' => SOURCE_B, 'RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
+
+    ConfigData::updateServiceBodyConfiguration(SOURCE_A, new Settings((object) [
+        'twilio_account_sid' => 'ACother',
+        'twilio_auth_token' => 'token-other',
+    ]));
+
+    expect(json_decode(RecordEvent::where('event_id', EventId::VOICEMAIL)->sole()->meta)->source)->toBe(SOURCE_PARENT);
+    $this->get(listedLink(SOURCE_B))->assertOk();
+})->with(['sibling stored first' => true, 'parent stored first' => false]);
+
+test('a routed call names the service body it came in on, not another with the same token', function () {
+    sourceCredentials(SOURCE_PARENT, 'ACaaa', 'token-a');
+    sourceCredentials(SOURCE_B, 'ACaaa', 'token-a');
+    // The call starts on B's number and is routed to A, whose account differs.
+    sourceCredentials(SOURCE_A, 'ACbbb', 'token-b');
+    app(SessionService::class)->setConfigForService(SOURCE_B);
+    session()->put('call_state', 'STARTED');
+    session()->put('override_service_body_id', SOURCE_A);
+
+    completeVoicemail(['RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
+
+    expect(json_decode(RecordEvent::where('event_id', EventId::VOICEMAIL)->sole()->meta)->source)->toBe(SOURCE_B);
+});
 
 test('an old voicemail without usable credentials does not stop other deletes when config.php has none', function () {
     config(['twilio.fake_mode' => true]);

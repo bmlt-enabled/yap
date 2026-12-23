@@ -60,11 +60,15 @@ class RecordingCredentialsService extends Service
             $this->configured(),
             fn (array $credentials) => $credentials['token'] !== '' && hash_equals($credentials['token'], $tokenInUse)
         ));
-        // Service bodies can share an account. Prefer the voicemail's own, so
-        // that it doesn't depend on another's settings.
-        $serviceBodyId = intval($this->settings->get('service_body_id'));
+        // Service bodies can have the same token. Prefer the voicemail's own,
+        // then the one the call got it from, so that a voicemail doesn't depend
+        // on the settings of a service body that only shares the account.
+        $preferred = [
+            intval($this->settings->get('service_body_id')),
+            session()->get(SessionService::TOKEN_SERVICE_BODY),
+        ];
 
-        return in_array($serviceBodyId, $matches, true) ? $serviceBodyId : ($matches[0] ?? self::NOBODY);
+        return array_values(array_intersect($preferred, $matches))[0] ?? $matches[0] ?? self::NOBODY;
     }
 
     /**

@@ -10,6 +10,11 @@ class SessionService extends Service
     protected ConfigService $config;
     protected RootServerService $rootServer;
 
+    /** Session key: the service body the call's Twilio token came from, maybe a parent. */
+    public const TOKEN_SERVICE_BODY = 'twilio_token_service_body_id';
+
+    private ?int $tokenServiceBodyId = null;
+
     public function __construct(ConfigService $config, RootServerService $rootServer)
     {
         parent::__construct(App::make(SettingsService::class));
@@ -33,6 +38,9 @@ class SessionService extends Service
                         continue;
                     }
                     session()->put("override_" . $item, $value);
+                    if ($item == "twilio_auth_token") {
+                        session()->put(self::TOKEN_SERVICE_BODY, $this->tokenServiceBodyId);
+                    }
                 }
             }
         }
@@ -53,6 +61,9 @@ class SessionService extends Service
                             $config->$setting = (array) json_decode(str_replace("'", "\"", $config_obj[0]->$setting));
                         } else {
                             $config->$setting = $config_obj[0]->$setting;
+                        }
+                        if ($setting == "twilio_auth_token") {
+                            $this->tokenServiceBodyId = intval($lookup_id);
                         }
                     }
                 }
