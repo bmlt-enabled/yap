@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\MediaController;
 use App\Repositories\VoicemailRepository;
 use App\Services\AuthorizationService;
-use App\Services\RecordingCredentialsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -114,27 +113,14 @@ class VoicemailController extends Controller
             return response()->json(['message' => 'Not authorized'], 403);
         }
 
-        $credentials = app(RecordingCredentialsService::class);
         $voicemails = $this->voicemailRepository->get($serviceBodyId);
-        // Voicemails stored before #1744 have no source.
-        $oldSource = $credentials->sourceOfOldVoicemail($serviceBodyId);
-        $oldMetas = array_filter(
-            array_column($voicemails, 'meta'),
-            fn ($meta) => is_string($meta) && !isset(json_decode($meta)->source)
-        );
-        $othersRecordings = $oldSource === RecordingCredentialsService::CONFIG && $oldMetas !== []
-            ? $this->voicemailRepository->storedFirstElsewhere($serviceBodyId, $oldMetas)
-            : [];
-        $voicemails = array_map(function ($voicemail) use ($oldSource, $othersRecordings) {
+        $sources = $this->voicemailRepository->sources($serviceBodyId, array_column($voicemails, 'meta'));
+        $voicemails = array_map(function ($voicemail) use ($sources) {
             // Twilio enforces HTTP Basic Auth on recordings, so the SPA plays
             // them through the signed /media proxy rather than the raw URL.
             $meta = is_string($voicemail['meta'] ?? null) ? json_decode($voicemail['meta']) : null;
-            $source = $meta->source
-                ?? (isset($othersRecordings[strtolower((string) $voicemail['meta'])])
-                    ? RecordingCredentialsService::NOBODY
-                    : $oldSource);
             $voicemail['recording_url'] = isset($meta->url) && is_string($meta->url)
-                ? MediaController::proxyUrl($meta->url, $source)
+                ? MediaController::proxyUrl($meta->url, $sources[$voicemail['meta']])
                 : null;
             return $voicemail;
         }, $voicemails);
@@ -411,6 +397,7 @@ class VoicemailController extends Controller
             return response()->json(['message' => 'No voicemails selected'], 400);
         }
 
+        $sources = $this->voicemailRepository->sourcesForCalls($serviceBodyId, array_filter($callsids, 'is_string'));
         $deleted = [];
         $failed = [];
         foreach ($callsids as $callsid) {
@@ -420,7 +407,7 @@ class VoicemailController extends Controller
             }
 
             try {
-                $removed = $this->voicemailRepository->delete($serviceBodyId, $callsid);
+                $removed = $this->voicemailRepository->delete($serviceBodyId, $callsid, $sources);
             } catch (RestException) {
                 $failed[] = ['callsid' => $callsid, 'message' => 'Could not delete the Twilio recording'];
                 continue;

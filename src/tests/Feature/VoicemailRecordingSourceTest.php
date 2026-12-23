@@ -210,6 +210,84 @@ test('service bodies sharing an account each vouch for their own voicemail', fun
     $this->get(listedLink(SOURCE_B))->assertOk();
 });
 
+/** Twilio's side of a delete: records the credentials and account used, and answers $status. */
+function recordRecordingDeletes(int $status = 204): ArrayObject
+{
+    $deletes = new ArrayObject();
+    $http = Mockery::mock(\Twilio\Http\Client::class);
+    $http->shouldReceive('request')->andReturnUsing(function ($method, $url, $params, $data, $headers, $user, $password) use ($deletes, $status) {
+        $deletes->append("{$method} {$user}:{$password} " . parse_url($url, PHP_URL_PATH));
+        return new \Twilio\Http\Response($status, $status === 204 ? null : '{}');
+    });
+    $twilio = Mockery::mock(TwilioService::class)->makePartial();
+    $twilio->shouldReceive('hup');
+    $twilio->shouldReceive('clientFor')->andReturnUsing(
+        fn ($username, $token, $account) => new \Twilio\Rest\Client($username, $token, $account, null, $http)
+    );
+    app()->instance(TwilioService::class, $twilio);
+
+    return $deletes;
+}
+
+function deleteVoicemail(string $callSid, bool $bulk)
+{
+    Sanctum::actingAs(User::factory()->create(['service_bodies' => (string) SOURCE_A]));
+
+    return $bulk
+        ? test()->postJson('/api/v1/voicemail/delete?serviceBodyId=' . SOURCE_A, ['callsids' => [$callSid]])
+        : test()->deleteJson("/api/v1/voicemail/{$callSid}?serviceBodyId=" . SOURCE_A);
+}
+
+test('deleting a voicemail uses its source\'s token, never another\'s', function (bool $bulk) {
+    sourceConfigAccount('ACconfig', 'token-config');
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+    sourceCredentials(SOURCE_B, 'ACbbb', 'token-b');
+    $deletes = recordRecordingDeletes();
+    completeVoicemail(['CallSid' => 'CA1', 'service_body_id' => SOURCE_A, 'RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
+    // Even with B's credentials loaded into the session.
+    session()->put('override_twilio_account_sid', 'ACbbb');
+    session()->put('override_twilio_auth_token', 'token-b');
+
+    deleteVoicemail('CA1', $bulk)->assertOk();
+
+    expect($deletes->getArrayCopy())->toBe(['DELETE ACaaa:token-a /2010-04-01/Accounts/ACaaa/Recordings/RE0a.json']);
+})->with(['one' => false, 'selected' => true]);
+
+test('a voicemail filed under one service body cannot delete another\'s recording', function (string $recordingAccount) {
+    sourceConfigAccount('ACconfig', 'token-config');
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+    sourceCredentials(SOURCE_B, 'ACbbb', 'token-b');
+    // Twilio refuses A's token for any other account.
+    $deletes = recordRecordingDeletes(401);
+    $url = "https://api.twilio.com/2010-04-01/Accounts/{$recordingAccount}/Recordings/RE0b";
+    completeVoicemail(['CallSid' => 'CA1', 'service_body_id' => SOURCE_A, 'RecordingUrl' => $url], 'token-a')->assertOk();
+
+    deleteVoicemail('CA1', false)->assertStatus(502);
+
+    expect($deletes->getArrayCopy())->toBe(["DELETE {$recordingAccount}:token-a /2010-04-01/Accounts/{$recordingAccount}/Recordings/RE0b.json"]);
+})->with(['in its own account' => 'ACbbb', 'in the config.php account' => 'ACconfig']);
+
+test('an old voicemail cannot delete a recording another service body stored first', function (bool $bulk) {
+    sourceConfigAccount('ACbbb', 'token-b');
+    $deletes = recordRecordingDeletes();
+    $meta = json_encode(['url' => SOURCE_RECORDING_B]);
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_B, $meta, null);
+    RecordEvent::generate('CA2', EventId::VOICEMAIL, now(), SOURCE_A, $meta, null);
+
+    $response = deleteVoicemail('CA2', $bulk);
+
+    $bulk ? $response->assertJsonPath('deleted', []) : $response->assertStatus(422);
+    expect($deletes->getArrayCopy())->toBe([]);
+})->with(['one' => false, 'selected' => true]);
+
+test('a recording the credentials cannot see is not reported as deleted', function () {
+    sourceConfigAccount('ACconfig', 'token-config');
+    recordRecordingDeletes(404);
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_A]), null);
+
+    deleteVoicemail('CA1', false)->assertStatus(502);
+});
+
 test('reports refuse a service body the user has no rights to', function (string $report, string $recurse) {
     Sanctum::actingAs(User::factory()->create(['service_bodies' => (string) SOURCE_A]));
     $query = "date_range_start=2023-01-01&date_range_end=2023-01-07&recurse={$recurse}";

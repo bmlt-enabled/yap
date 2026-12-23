@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\ConfigData;
 
 /**
- * Which Twilio credentials may open a voicemail recording (#1744).
+ * Which Twilio credentials may play or delete a voicemail recording (#1744).
  *
  * A voicemail's recording URL comes from a webhook, and an admin controls the
  * webhooks their own service body signs. So neither the account in the URL nor
@@ -54,7 +54,7 @@ class RecordingCredentialsService extends Service
      * Never a parent's token: nothing shows that it vouched for the recording.
      *
      * DEFERRED(#1747): this can differ from the token that did vouch for it.
-     * VoicemailRepository::storedFirstElsewhere() catches another's recording
+     * VoicemailRepository::sources() catches another's recording
      * while its original voicemail is still stored.
      */
     public function sourceOfOldVoicemail(int $serviceBodyId): int

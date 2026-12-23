@@ -67,7 +67,7 @@ function mockRecordingDeletes(array $results): void
         $client->shouldReceive('recordings')->once()->with($sid)->andReturn($context);
     }
     $twilio = Mockery::mock(TwilioService::class)->makePartial();
-    $twilio->shouldReceive('client')->andReturn($client);
+    $twilio->shouldReceive('clientFor')->andReturn($client);
     app()->instance(TwilioService::class, $twilio);
 }
 

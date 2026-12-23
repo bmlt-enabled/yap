@@ -6,6 +6,7 @@ use App\Constants\EventId;
 use App\Constants\EventStatusId;
 use App\Models\RecordEvent;
 use App\Models\EventStatus;
+use App\Services\RecordingCredentialsService;
 use App\Services\TwilioService;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -38,6 +39,55 @@ class VoicemailRepository
     }
 
     /**
+     * Whose Twilio token may play or delete each voicemail's recording, keyed
+     * by meta. Voicemails stored before #1744 have no source in their meta.
+     *
+     * @param array<?string> $metas
+     * @return array<string, int>
+     */
+    public function sources(int $service_body_id, array $metas): array
+    {
+        $sources = [];
+        $old = [];
+        foreach (array_filter($metas, 'is_string') as $meta) {
+            $sources[$meta] = json_decode($meta)->source ?? null;
+            if ($sources[$meta] === null) {
+                $old[] = $meta;
+            }
+        }
+        if ($old === []) {
+            return $sources;
+        }
+
+        $oldSource = app(RecordingCredentialsService::class)->sourceOfOldVoicemail($service_body_id);
+        $elsewhere = $oldSource === RecordingCredentialsService::CONFIG
+            ? $this->storedFirstElsewhere($service_body_id, $old)
+            : [];
+        foreach ($old as $meta) {
+            $sources[$meta] = isset($elsewhere[strtolower($meta)]) ? RecordingCredentialsService::NOBODY : $oldSource;
+        }
+
+        return $sources;
+    }
+
+    /**
+     * sources() for the voicemails of these callsids, so that deleting many
+     * looks them up once.
+     *
+     * @param string[] $call_sids
+     * @return array<string, int>
+     */
+    public function sourcesForCalls(int $service_body_id, array $call_sids): array
+    {
+        return $this->sources($service_body_id, RecordEvent::query()
+            ->where('event_id', EventId::VOICEMAIL)
+            ->where('service_body_id', $service_body_id)
+            ->whereIn('callsid', $call_sids)
+            ->pluck('meta')
+            ->all());
+    }
+
+    /**
      * Which of these voicemail metas another service body stored first, so the
      * recording is theirs: nobody can file a recording before Twilio reports it
      * to the service body it was left for. Returned as lowercase metas.
@@ -48,7 +98,7 @@ class VoicemailRepository
      * @param string[] $metas
      * @return array<string, true>
      */
-    public function storedFirstElsewhere(int $service_body_id, array $metas): array
+    private function storedFirstElsewhere(int $service_body_id, array $metas): array
     {
         $first = [];
         foreach (array_chunk(array_unique($metas), self::CALLSID_CHUNK_SIZE) as $chunk) {
@@ -65,7 +115,10 @@ class VoicemailRepository
         return array_filter($first);
     }
 
-    public function delete($service_body_id, $call_sid): bool
+    /**
+     * @param array<string, int>|null $sources from sourcesForCalls(), when deleting many
+     */
+    public function delete($service_body_id, $call_sid, ?array $sources = null): bool
     {
         $event = RecordEvent::query()
             ->where('event_id', EventId::VOICEMAIL)
@@ -77,7 +130,8 @@ class VoicemailRepository
             return false;
         }
 
-        $this->deleteTwilioRecording($event->meta);
+        $sources ??= $this->sources(intval($service_body_id), [$event->meta]);
+        $this->deleteTwilioRecording($event->meta, $sources[$event->meta] ?? RecordingCredentialsService::NOBODY);
 
         EventStatus::updateOrCreate(
             [
@@ -199,13 +253,22 @@ class VoicemailRepository
         throw new RuntimeException('Voicemail recording URL is missing a recording SID');
     }
 
-    private function deleteTwilioRecording(?string $meta): void
+    private function deleteTwilioRecording(?string $meta, int $source): void
     {
         $recordingSid = self::recordingSidFromMeta($meta);
         if ($recordingSid === null) {
             return;
         }
 
-        app(TwilioService::class)->deleteRecording($recordingSid);
+        if (!preg_match('#/Accounts/(AC[0-9A-Za-z]+)/Recordings/#', json_decode($meta)->url, $matches)) {
+            throw new RuntimeException('Voicemail recording URL is missing an account SID');
+        }
+        // A source has one set of credentials at most.
+        $credentials = app(RecordingCredentialsService::class)->candidates($matches[1], $source)[0] ?? null;
+        if ($credentials === null) {
+            throw new RuntimeException('No Twilio credentials for the account that has this recording');
+        }
+
+        app(TwilioService::class)->deleteRecording($recordingSid, $matches[1], $credentials);
     }
 }
