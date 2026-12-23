@@ -22,8 +22,27 @@ class RecordingCredentialsService extends Service
     /** A token Yap doesn't know, so no credentials are used. */
     public const NOBODY = -1;
 
+    // RecordingUrl values in webhook callbacks look like:
+    //   https://api.twilio.com/2010-04-01/Accounts/AC.../Recordings/RE...
+    // The whole URL has to match: Yap holds the credentials of every service
+    // body's account, which open far more than recordings.
+    private const RECORDING_URL_PATTERN =
+        '~^https://api\.twilio\.com/2010-04-01/Accounts/(AC[0-9A-Za-z]+)/Recordings/(RE[0-9A-Za-z]+)$~D';
+
     /** @var array<int, array{sid: string, token: string}>|null */
     private ?array $configured = null;
+
+    /**
+     * The only definition of a recording URL, for playing and deleting alike.
+     *
+     * @return array{account: string, recording: string}|null null when it isn't one
+     */
+    public static function parseUrl(mixed $url): ?array
+    {
+        return is_string($url) && preg_match(self::RECORDING_URL_PATTERN, $url, $matches)
+            ? ['account' => $matches[1], 'recording' => $matches[2]]
+            : null;
+    }
 
     /**
      * The source of a recording Twilio is reporting in the current webhook:

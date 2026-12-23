@@ -50,9 +50,13 @@ class VoicemailRepository
         $sources = [];
         $old = [];
         foreach (array_filter($metas, 'is_string') as $meta) {
-            $sources[$meta] = json_decode($meta)->source ?? null;
+            $decoded = json_decode($meta);
+            $recording = RecordingCredentialsService::parseUrl($decoded->url ?? null);
+            $sources[$meta] = $recording === null
+                ? RecordingCredentialsService::NOBODY
+                : $decoded->source ?? null;
             if ($sources[$meta] === null) {
-                $old[] = $meta;
+                $old[$meta] = strtolower($recording['recording']);
             }
         }
         if ($old === []) {
@@ -61,10 +65,10 @@ class VoicemailRepository
 
         $oldSource = app(RecordingCredentialsService::class)->sourceOfOldVoicemail($service_body_id);
         $elsewhere = $oldSource === RecordingCredentialsService::CONFIG
-            ? $this->storedFirstElsewhere($service_body_id, $old)
+            ? $this->storedFirstElsewhere($service_body_id, array_keys($old))
             : [];
-        foreach ($old as $meta) {
-            $sources[$meta] = isset($elsewhere[strtolower($meta)]) ? RecordingCredentialsService::NOBODY : $oldSource;
+        foreach ($old as $meta => $recordingSid) {
+            $sources[$meta] = isset($elsewhere[$recordingSid]) ? RecordingCredentialsService::NOBODY : $oldSource;
         }
 
         return $sources;
@@ -88,27 +92,30 @@ class VoicemailRepository
     }
 
     /**
-     * Which of these voicemail metas another service body stored first, so the
-     * recording is theirs: nobody can file a recording before Twilio reports it
-     * to the service body it was left for. Returned as lowercase metas.
+     * Which of these voicemails' recordings another service body stored first,
+     * so they are theirs: nobody can file a recording before Twilio reports it
+     * to the service body it was left for. Keyed by lowercase recording SID.
      *
      * One pass over the voicemail events with no join, because event_id and
      * meta have no index and joins here have timed out on large tables (#1708).
      *
-     * @param string[] $metas
+     * @param string[] $metas of recording URLs, without a source
      * @return array<string, true>
      */
     private function storedFirstElsewhere(int $service_body_id, array $metas): array
     {
         $first = [];
-        foreach (array_chunk(array_unique($metas), self::CALLSID_CHUNK_SIZE) as $chunk) {
+        foreach (array_chunk($metas, self::CALLSID_CHUNK_SIZE) as $chunk) {
+            // The original may have been stored with http.
+            $http = str_replace('"https:', '"http:', $chunk);
             $events = RecordEvent::query()
                 ->where('event_id', EventId::VOICEMAIL)
-                ->whereIn('meta', $chunk)
+                ->whereIn('meta', array_merge($chunk, $http))
                 ->orderBy('id')
                 ->get(['id', 'service_body_id', 'meta']);
             foreach ($events as $event) {
-                $first[strtolower($event->meta)] ??= intval($event->service_body_id) !== $service_body_id;
+                $recordingSid = strtolower(basename(json_decode($event->meta)->url));
+                $first[$recordingSid] ??= intval($event->service_body_id) !== $service_body_id;
             }
         }
 
@@ -230,45 +237,37 @@ class VoicemailRepository
             ->whereIn('callsid', $callsids);
     }
 
-    public static function recordingSidFromMeta(?string $meta): ?string
+    /**
+     * @return array{account: string, recording: string}|null null when the voicemail has no recording
+     */
+    public static function recordingFromMeta(?string $meta): ?array
     {
         if ($meta === null || $meta === '') {
             return null;
         }
 
         $decoded = json_decode($meta);
-        if (!is_object($decoded)) {
-            throw new RuntimeException('Voicemail recording URL is missing a recording SID');
-        }
-
-        $url = $decoded->url ?? null;
-        if (!is_string($url) || $url === '') {
+        if (is_object($decoded) && in_array($decoded->url ?? null, [null, ''], true)) {
             return null;
         }
 
-        if (preg_match('#/Recordings/(RE[0-9a-fA-F]+)#', $url, $matches)) {
-            return $matches[1];
-        }
-
-        throw new RuntimeException('Voicemail recording URL is missing a recording SID');
+        return RecordingCredentialsService::parseUrl($decoded->url ?? null)
+            ?? throw new RuntimeException('Voicemail recording URL is not a Twilio recording');
     }
 
     private function deleteTwilioRecording(?string $meta, int $source): void
     {
-        $recordingSid = self::recordingSidFromMeta($meta);
-        if ($recordingSid === null) {
+        $recording = self::recordingFromMeta($meta);
+        if ($recording === null) {
             return;
         }
 
-        if (!preg_match('#/Accounts/(AC[0-9A-Za-z]+)/Recordings/#', json_decode($meta)->url, $matches)) {
-            throw new RuntimeException('Voicemail recording URL is missing an account SID');
-        }
         // A source has one set of credentials at most.
-        $credentials = app(RecordingCredentialsService::class)->candidates($matches[1], $source)[0] ?? null;
+        $credentials = app(RecordingCredentialsService::class)->candidates($recording['account'], $source)[0] ?? null;
         if ($credentials === null) {
             throw new RuntimeException('No Twilio credentials for the account that has this recording');
         }
 
-        app(TwilioService::class)->deleteRecording($recordingSid, $matches[1], $credentials);
+        app(TwilioService::class)->deleteRecording($recording['recording'], $recording['account'], $credentials);
     }
 }

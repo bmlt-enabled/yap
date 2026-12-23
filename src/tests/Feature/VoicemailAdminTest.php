@@ -128,15 +128,15 @@ test('voicemail list has no recording url when the meta has none', function () {
         ->assertJsonPath('data.0.recording_url', null);
 });
 
-test('recording sid is taken from the voicemail meta url', function () {
+test('recording is taken from the voicemail meta url', function () {
     $sid = 'RE0123456789abcdef0123456789abcdef';
     $meta = json_encode([
-        'url' => 'https://api.twilio.com/2010-04-01/Accounts/ACxx/Recordings/' . $sid . '.mp3',
+        'url' => 'https://api.twilio.com/2010-04-01/Accounts/ACxx/Recordings/' . $sid,
     ]);
 
-    expect(VoicemailRepository::recordingSidFromMeta($meta))->toBe($sid);
-    expect(VoicemailRepository::recordingSidFromMeta(json_encode(['url' => null])))->toBeNull();
-    expect(fn () => VoicemailRepository::recordingSidFromMeta(json_encode(['url' => 'https://example.com/nope'])))
+    expect(VoicemailRepository::recordingFromMeta($meta))->toBe(['account' => 'ACxx', 'recording' => $sid]);
+    expect(VoicemailRepository::recordingFromMeta(json_encode(['url' => null])))->toBeNull();
+    expect(fn () => VoicemailRepository::recordingFromMeta(json_encode(['url' => 'https://example.com/nope'])))
         ->toThrow(RuntimeException::class);
 });
 
@@ -149,7 +149,7 @@ test('deleting a voicemail with no call record removes the Twilio recording and 
         44,
         $recordingSid,
         false,
-        'https://api.twilio.com/2010-04-01/Accounts/ACxx/Recordings/' . $recordingSid . '.mp3'
+        'https://api.twilio.com/2010-04-01/Accounts/ACxx/Recordings/' . $recordingSid
     );
     mockRecordingDeletes([$recordingSid => 200]);
 

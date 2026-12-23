@@ -33,13 +33,6 @@ use Illuminate\Support\Facades\URL;
  */
 class MediaController extends Controller
 {
-    // RecordingUrl values in webhook callbacks look like:
-    //   https://api.twilio.com/2010-04-01/Accounts/AC.../Recordings/RE...
-    // The whole URL has to match: this endpoint holds the credentials of every
-    // service body's account, which open far more than recordings.
-    private const RECORDING_URL_PATTERN =
-        '~^https://api\.twilio\.com/2010-04-01/Accounts/(?<account>AC[0-9A-Za-z]+)/Recordings/RE[0-9A-Za-z]+$~D';
-
     public const FAKE_RECORDING_BODY = "FAKE-TWILIO-RECORDING";
 
     protected RecordingCredentialsService $credentials;
@@ -74,8 +67,8 @@ class MediaController extends Controller
         }
 
         $recordingUrl = $request->query("recording");
-        if (!is_string($recordingUrl)
-            || !preg_match(self::RECORDING_URL_PATTERN, $recordingUrl, $matches)) {
+        $recording = RecordingCredentialsService::parseUrl($recordingUrl);
+        if ($recording === null) {
             abort(403, "Unsupported media URL.");
         }
 
@@ -85,7 +78,7 @@ class MediaController extends Controller
         $response = FakeTwilioStore::enabled()
             ? $this->fakeRecording($mediaUrl)
             : $this->fetchRecording(
-                $this->credentials->candidates($matches["account"], $source === null ? null : intval($source)),
+                $this->credentials->candidates($recording["account"], $source === null ? null : intval($source)),
                 $mediaUrl
             );
 

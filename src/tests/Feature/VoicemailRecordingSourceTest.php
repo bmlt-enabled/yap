@@ -280,6 +280,38 @@ test('an old voicemail cannot delete a recording another service body stored fir
     expect($deletes->getArrayCopy())->toBe([]);
 })->with(['one' => false, 'selected' => true]);
 
+test('a url that /media refuses is never deleted', function (string $url, bool $bulk) {
+    sourceConfigAccount('ACbbb', 'token-b');
+    $deletes = recordRecordingDeletes();
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_B, json_encode(['url' => SOURCE_RECORDING_B]), null);
+    RecordEvent::generate('CA2', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => $url]), null);
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(403);
+    $response = deleteVoicemail('CA2', $bulk);
+
+    $bulk ? $response->assertJsonPath('deleted', []) : $response->assertStatus(422);
+    expect($deletes->getArrayCopy())->toBe([]);
+})->with([
+    'suffix' => SOURCE_RECORDING_B . '.mp3',
+    'query' => SOURCE_RECORDING_B . '?x',
+    'other host' => str_replace('api.twilio.com', 'example.org', SOURCE_RECORDING_B),
+    'http' => str_replace('https:', 'http:', SOURCE_RECORDING_B),
+])->with(['one' => false, 'selected' => true]);
+
+test('another service body\'s original is recognised however its url was written', function (string $original) {
+    sourceConfigAccount('ACbbb', 'token-b');
+    $deletes = recordRecordingDeletes();
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_B, json_encode(['url' => $original]), null);
+    RecordEvent::generate('CA2', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_B]), null);
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+    deleteVoicemail('CA2', false)->assertStatus(422);
+    expect($deletes->getArrayCopy())->toBe([]);
+})->with([
+    'http' => str_replace('https:', 'http:', SOURCE_RECORDING_B),
+    'other case' => str_replace('RE0b', 'RE0B', SOURCE_RECORDING_B),
+]);
+
 test('a recording the credentials cannot see is not reported as deleted', function () {
     sourceConfigAccount('ACconfig', 'token-config');
     recordRecordingDeletes(404);
