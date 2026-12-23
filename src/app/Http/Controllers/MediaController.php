@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ConfigData;
 use App\Services\FakeTwilio\FakeTwilioStore;
 use App\Services\SettingsService;
 use GuzzleHttp\Psr7\Response as Psr7Response;
@@ -18,8 +19,8 @@ use Illuminate\Support\Facades\URL;
  * Twilio now enforces HTTP Basic Auth on stored media URLs, so a raw
  * api.twilio.com recording link returns a 401 to anyone clicking it from an
  * email, SMS, or the admin UI. This endpoint authenticates to Twilio
- * server-side with the configured Account SID / Auth Token and streams the
- * audio back to the client.
+ * server-side with the credentials of the account that owns the recording and
+ * streams the audio back to the client.
  *
  * The endpoint is public (recipients of voicemail notifications are not logged
  * in) but is protected by a Laravel signed URL: the `recording` parameter is
@@ -78,10 +79,7 @@ class MediaController extends Controller
         $mediaUrl = sprintf("%s.mp3", $recordingUrl);
         $response = FakeTwilioStore::enabled()
             ? $this->fakeRecording($mediaUrl)
-            : Http::withBasicAuth(
-                $this->settings->get("twilio_account_sid"),
-                $this->settings->get("twilio_auth_token")
-            )->get($mediaUrl);
+            : $this->fetchRecording($recordingUrl, $mediaUrl);
 
         if (!$response->successful()) {
             Log::error(sprintf(
@@ -96,6 +94,67 @@ class MediaController extends Controller
             ->header("Content-Type", "audio/mpeg")
             ->header("Content-Disposition", 'inline; filename="recording.mp3"')
             ->header("Cache-Control", "private, max-age=3600");
+    }
+
+    /**
+     * Fetch the recording, moving on to the next credentials only when Twilio
+     * rejects the current ones.
+     */
+    private function fetchRecording(string $recordingUrl, string $mediaUrl): Response
+    {
+        foreach ($this->credentialsFor($recordingUrl) as [$accountSid, $authToken]) {
+            $response = Http::withBasicAuth($accountSid, $authToken)->get($mediaUrl);
+            if (!in_array($response->status(), [401, 403], true)) {
+                break;
+            }
+        }
+
+        return $response;
+    }
+
+    /**
+     * The credentials to try for a recording, best match first. Whoever opens
+     * the link has no call session, so service body overrides aren't loaded
+     * (#1744); the owning account is read from the signed recording URL instead.
+     *
+     * Two service bodies can hold different tokens for one account, e.g. when
+     * only one was updated after a rotation, so every match is a candidate. The
+     * default credentials are always included: a parent account's credentials
+     * also open its subaccounts' recordings.
+     *
+     * @return non-empty-list<array{string, string}>
+     */
+    private function credentialsFor(string $recordingUrl): array
+    {
+        $default = [
+            (string) $this->settings->get("twilio_account_sid"),
+            (string) $this->settings->get("twilio_auth_token"),
+        ];
+
+        $path = (string) parse_url($recordingUrl, PHP_URL_PATH);
+        if (!preg_match('~/Accounts/([^/]+)/~', $path, $matches)) {
+            return [$default];
+        }
+        $accountSid = $matches[1];
+
+        $credentials = [];
+        foreach (ConfigData::getAllServiceBodyConfiguration() as $row) {
+            $config = json_decode($row->data)[0] ?? null;
+            $authToken = $config->twilio_auth_token ?? "";
+            if (($config->twilio_account_sid ?? null) === $accountSid
+                && is_string($authToken)
+                && $authToken !== "") {
+                $credentials[] = [$accountSid, $authToken];
+            }
+        }
+
+        if ($default[0] === $accountSid) {
+            array_unshift($credentials, $default);
+        } else {
+            $credentials[] = $default;
+        }
+
+        return array_values(array_unique($credentials, SORT_REGULAR));
     }
 
     /**

@@ -1,9 +1,35 @@
 <?php
 
 use App\Http\Controllers\MediaController;
+use App\Models\ConfigData;
 use App\Services\FakeTwilio\FakeTwilioStore;
+use App\Structures\Settings;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
+
+function mediaRecordingUrl(string $accountSid): string
+{
+    return "https://api.twilio.com/2010-04-01/Accounts/{$accountSid}/Recordings/RE123";
+}
+
+function configureServiceBodyTwilio(int $serviceBodyId, string $accountSid, string $authToken): void
+{
+    ConfigData::createServiceBodyConfiguration($serviceBodyId, new Settings((object) [
+        "twilio_account_sid" => $accountSid,
+        "twilio_auth_token" => $authToken,
+    ]));
+}
+
+/** Answer like Twilio: audio for the accepted "sid:token" pairs, 401 for any other. */
+function fakeTwilioMediaAccepting(string ...$accepted): void
+{
+    $headers = array_map(fn ($pair) => "Basic " . base64_encode($pair), $accepted);
+    Http::fake([
+        "api.twilio.com/*" => fn ($request) => in_array($request->header("Authorization")[0] ?? "", $headers, true)
+            ? Http::response("FAKEMP3BYTES", 200)
+            : Http::response("Unauthorized", 401),
+    ]);
+}
 
 beforeEach(function () {
     $this->utility = setupTwilioService();
@@ -113,4 +139,65 @@ test('media proxy still checks the signature in fake twilio mode', function () {
 
     $this->get("/media?recording=" . urlencode($this->recordingUrl))->assertStatus(403);
     expect((new FakeTwilioStore())->requests(0, "recordings.media"))->toBeEmpty();
+});
+
+test('media proxy uses the credentials of the service body that owns the recording', function () {
+    $this->utility->settings->set("twilio_account_sid", "placeholder");
+    $this->utility->settings->set("twilio_auth_token", "placeholder");
+    configureServiceBodyTwilio(1, "ACone", "token-one");
+    configureServiceBodyTwilio(2, "ACtwo", "token-two");
+    fakeTwilioMediaAccepting("ACone:token-one", "ACtwo:token-two");
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACone")))->assertStatus(200);
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACtwo")))->assertStatus(200);
+
+    // The right credentials the first time, never another account's.
+    Http::assertSentCount(2);
+});
+
+test('media proxy uses the config.php credentials first for their own account', function () {
+    $this->utility->settings->set("twilio_account_sid", "ACmain");
+    $this->utility->settings->set("twilio_auth_token", "main-token");
+    configureServiceBodyTwilio(1, "ACmain", "stale-token");
+    configureServiceBodyTwilio(2, "ACother", "other-token");
+    fakeTwilioMediaAccepting("ACmain:main-token");
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACmain")))->assertStatus(200);
+    Http::assertSentCount(1);
+});
+
+test('media proxy falls back to the config.php credentials for an account no service body has', function () {
+    $this->utility->settings->set("twilio_account_sid", "ACparent");
+    $this->utility->settings->set("twilio_auth_token", "parent-token");
+    configureServiceBodyTwilio(1, "ACother", "other-token");
+    fakeTwilioMediaAccepting("ACparent:parent-token");
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACsubaccount")))->assertStatus(200);
+    Http::assertSentCount(1);
+});
+
+test('media proxy tries the next token when one service body has a stale one', function () {
+    configureServiceBodyTwilio(1, "ACshared", "stale-token");
+    configureServiceBodyTwilio(2, "ACshared", "current-token");
+    fakeTwilioMediaAccepting("ACshared:current-token");
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACshared")))->assertStatus(200);
+    Http::assertSentCount(2);
+});
+
+test('media proxy ignores service body configurations without usable twilio credentials', function () {
+    ConfigData::createServiceBodyConfiguration(1, new Settings((object) ["title" => "No Twilio"]));
+    configureServiceBodyTwilio(2, "ACone", "");
+    fakeTwilioMediaAccepting("ACone:");
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACone")))->assertStatus(502);
+    Http::assertSentCount(1);
+});
+
+test('media proxy does not retry other credentials when the recording is missing', function () {
+    configureServiceBodyTwilio(1, "ACone", "token-one");
+    Http::fake(["api.twilio.com/*" => Http::response("Not Found", 404)]);
+
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACone")))->assertStatus(502);
+    Http::assertSentCount(1);
 });
