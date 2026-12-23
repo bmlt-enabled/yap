@@ -3,17 +3,21 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Constants\DataType;
+use App\Models\ConfigData;
 use App\Http\Controllers\Controller;
 use App\Repositories\ConfigRepository;
+use App\Services\AuthorizationService;
 use Illuminate\Http\Request;
 use stdClass;
 
 class ConfigController extends Controller
 {
     protected ConfigRepository $config;
+    private AuthorizationService $authz;
 
-    public function __construct(ConfigRepository $config)
+    public function __construct(ConfigRepository $config, AuthorizationService $authz)
     {
+        $this->authz = $authz;
         $this->config = $config;
     }
 
@@ -59,6 +63,17 @@ class ConfigController extends Controller
             $data = $this->config->getDbData($request->get('service_body_id'), DataType::YAP_CONFIG_V2);
         }
 
+        $allowed = array_values(array_filter(
+            $data,
+            fn ($row) => $this->authz->canAccessServiceBody($row->service_body_id)
+        ));
+        if (count($allowed) === 0
+            && (count($data) > 0 || !$request->has('parent_id'))
+            && !$this->authz->canAccessServiceBody($request->get('service_body_id'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+        $data = $allowed;
+
         if (count($data) > 0) {
             return response()->json([
                 'service_body_id'=>$data[0]->service_body_id,
@@ -73,6 +88,19 @@ class ConfigController extends Controller
 
     public function store(Request $request)
     {
+        if (!$this->authz->canAccessServiceBody($request->get('service_body_id'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
+        // Only a group's volunteers name another record as their parent; other
+        // types have the parent service body there.
+        if ($request->get('data_type') === DataType::YAP_GROUP_VOLUNTEERS_V2) {
+            $group = ConfigData::findGroup($request->get('parent_id'));
+            if ($group === null || !$this->authz->canManageGroup($group)) {
+                return response()->json(['message' => 'Not authorized'], 403);
+            }
+        }
+
         $this->config->adminPersistDbConfig(
             $request->get('service_body_id'),
             $request->getContent(),

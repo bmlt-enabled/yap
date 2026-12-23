@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Constants\AdminInterfaceRights;
+use App\Models\ConfigData;
 use App\Models\RecordEvent;
 
 class AuthorizationService
@@ -18,6 +19,46 @@ class AuthorizationService
     public function getServiceBodyRights()
     {
         return $this->serviceBodyRights;
+    }
+
+    public function canAccessServiceBody($serviceBodyId): bool
+    {
+        return $this->isTopLevelAdmin() || $this->serviceBody($serviceBodyId);
+    }
+
+    /**
+     * Whether the user may see reports for a service body. 0 means every one the
+     * user has rights to.
+     */
+    public function canReportOn($serviceBodyId): bool
+    {
+        return intval($serviceBodyId) == 0 || $this->canAccessServiceBody($serviceBodyId);
+    }
+
+    /**
+     * Whether the user may change a volunteer group: only through the service
+     * body that owns it.
+     */
+    public function canManageGroup(ConfigData $group): bool
+    {
+        return $this->canAccessServiceBody($group->service_body_id);
+    }
+
+    /**
+     * Whether the user may see a volunteer group's members. A service body the
+     * group is shared with uses it too.
+     */
+    public function canViewGroup(ConfigData $group): bool
+    {
+        $sharedWith = json_decode($group->data)[0]->group_shared_service_bodies ?? [];
+
+        foreach ([$group->service_body_id, ...(array) $sharedWith] as $serviceBodyId) {
+            if ($this->canAccessServiceBody($serviceBodyId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function callsid($callsid, $event_id): bool

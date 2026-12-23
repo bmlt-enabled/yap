@@ -24,6 +24,7 @@ beforeEach(function () {
 
 test('get config from endpoint', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     ConfigData::createServiceBodyConfiguration(
@@ -47,6 +48,7 @@ test('get config from endpoint', function () {
 
 test('get config for invalid service body', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     ConfigData::createServiceBodyConfiguration(
@@ -66,6 +68,7 @@ test('get config for invalid service body', function () {
 
 test('get by parent id', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
 
     $configData = ["data"=>[["title"=>"Welcome to blah"]]];
     ConfigData::createServiceBodyConfiguration(
@@ -89,6 +92,7 @@ test('get by parent id', function () {
 
 test('save config', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     $serviceBodyConfigData = [["title"=>"welcome to blah"]];
@@ -109,6 +113,7 @@ test('save config', function () {
 
 test('save config with parent id', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     ConfigData::createServiceBodyConfiguration(
         $this->serviceBodyId,

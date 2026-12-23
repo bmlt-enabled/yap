@@ -203,3 +203,51 @@ test('forged unsigned PoC POST to /dialback-dialer is rejected', function () {
 
     $response->assertStatus(403);
 });
+
+test('a request cannot supply the auth token its own signature is checked with', function ($method) {
+    $settingsService = new SettingsService();
+    $settingsService->set('twilio_auth_token', 'testtoken');
+    app()->instance(SettingsService::class, $settingsService);
+
+    $params = ['override_twilio_auth_token' => 'forged-token'];
+    $signature = (new RequestValidator('forged-token'))->computeSignature(
+        'http://localhost/input-method.php' . ($method === 'GET' ? '?' . http_build_query($params) : ''),
+        $method === 'GET' ? [] : $params
+    );
+
+    $response = $this->call(
+        $method,
+        '/input-method.php',
+        $params,
+        [],
+        [],
+        ['HTTP_X_TWILIO_SIGNATURE' => $signature]
+    );
+
+    $response->assertStatus(403);
+    expect($_SESSION)->not->toHaveKey('override_twilio_auth_token');
+})->with(['GET', 'POST']);
+
+test('a request without a signature cannot leave credentials in the session for a later one', function () {
+    // Not a Twilio route, so nothing checks a signature here.
+    $this->get('/version?override_twilio_auth_token=forged-token&override_twilio_account_sid=ACforged');
+
+    expect($_SESSION)->not->toHaveKey('override_twilio_auth_token')
+        ->not->toHaveKey('override_twilio_account_sid');
+});
+
+test('a request cannot replace the credentials the call already has', function () {
+    $_SESSION['override_twilio_account_sid'] = 'ACservicebody';
+    $_SESSION['override_twilio_auth_token'] = 'testtoken';
+
+    $this->get('/version?override_twilio_auth_token=forged-token&override_twilio_account_sid=ACforged');
+
+    expect($_SESSION['override_twilio_account_sid'])->toBe('ACservicebody')
+        ->and($_SESSION['override_twilio_auth_token'])->toBe('testtoken');
+});
+
+test('a request can still override other settings for the call', function () {
+    $this->get('/version?override_title=Another+title');
+
+    expect($_SESSION['override_title'])->toBe('Another title');
+});

@@ -4,10 +4,12 @@ namespace App\Http\Middleware;
 
 use App\Repositories\ReportsRepository;
 use App\Services\SessionService;
+use App\Services\SettingsService;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
 
 class CallSession
 {
@@ -69,6 +71,11 @@ class CallSession
 
         // Override specific values for the session
         foreach ($request->all() as $key => $value) {
+            // This runs before the request's signature is checked.
+            if (in_array($key, preg_filter('/^/', 'override_', SettingsService::NOT_FROM_REQUEST), true)) {
+                Log::warning("Ignored $key in a request: it can only be set in config.php or on a service body");
+                continue;
+            }
             if (str_contains($key, "override_")) {
                 $_SESSION[$key] = $value;
             }

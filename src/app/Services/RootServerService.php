@@ -168,7 +168,7 @@ class RootServerService extends Service
         preg_match('/(\{SETTING_.*\})/U', $bmlt_search_endpoint, $custom_magic_vars);
         foreach ($custom_magic_vars as $custom_magic_var) {
             $magic_vars[] = $custom_magic_var;
-            $magic_swap[] = $this->settings->get(
+            $magic_swap[] = $this->settings->publicValue(
                 strtolower(preg_replace('/(\{SETTING_(.*)\})/U', "$2", $custom_magic_var))
             );
         }

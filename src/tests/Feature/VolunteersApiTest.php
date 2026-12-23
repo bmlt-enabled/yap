@@ -31,6 +31,7 @@ beforeEach(function () {
 
 test('get schedule for service body phone volunteer', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     $shiftDay = 2;
@@ -83,6 +84,7 @@ test('get schedule for service body phone volunteer', function () {
 
 test('get schedule for service body phone volunteer with timezone as blank string', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     $shiftDay = 2;
@@ -135,6 +137,7 @@ test('get schedule for service body phone volunteer with timezone as blank strin
 
 test('get schedule for service body phone volunteer with timezone as null', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
     $shiftDay = 2;
@@ -187,6 +190,7 @@ test('get schedule for service body phone volunteer with timezone as null', func
 
 test('get schedule for service body sms volunteer', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $shiftDay = 2;
     $shiftTz = "America/New_York";
@@ -240,6 +244,7 @@ test('get schedule for service body sms volunteer', function () {
 
 test('return volunteers json', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $volunteer_name = "Corey";
     $volunteer_phone_number = "(555) 111-2222";
@@ -295,6 +300,7 @@ test('return volunteers json', function () {
 
 test('return volunteers without notes json', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $volunteer_name = "Corey";
     $volunteer_phone_number = "(555) 111-2222";
@@ -646,6 +652,7 @@ test('return volunteers csv', function () {
 
 test('return volunteers invalid service body id', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = "999999";
 
@@ -662,6 +669,7 @@ test('return volunteers invalid service body id', function () {
 
 test('return volunteers invalid format', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = "44";
 
@@ -678,6 +686,7 @@ test('return volunteers invalid format', function () {
 
 test('save volunteers', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
 
     $volunteerData = new VolunteerData();
     $volunteerData->volunteer_phone_number = "19735559911";
@@ -700,6 +709,7 @@ test('save volunteers', function () {
 
 test('get volunteers for a service body', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
 
     $volunteerData = new VolunteerData();
     $volunteerData->volunteer_phone_number = "19735559911";
@@ -727,6 +737,7 @@ test('get volunteers for a service body', function () {
 
 test('get volunteers for a service body that does not exist', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
 
     $response = $this->call(
         'GET',
@@ -741,6 +752,7 @@ test('get volunteers for a service body that does not exist', function () {
 
 test('update call volunteers for a service body', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
 
     $volunteerData = new VolunteerData();
     $volunteerData->volunteer_phone_number = "19735559911";

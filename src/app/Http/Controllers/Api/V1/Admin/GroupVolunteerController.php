@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Admin;
 use App\Constants\DataType;
 use App\Http\Controllers\Controller;
 use App\Models\ConfigData;
+use App\Services\AuthorizationService;
 use App\Services\VolunteerService;
 use Illuminate\Http\Request;
 use stdClass;
@@ -12,14 +13,21 @@ use stdClass;
 class GroupVolunteerController extends Controller
 {
     protected VolunteerService $volunteerService;
+    private AuthorizationService $authz;
 
-    public function __construct(VolunteerService $volunteerService)
+    public function __construct(VolunteerService $volunteerService, AuthorizationService $authz)
     {
+        $this->authz = $authz;
         $this->volunteerService = $volunteerService;
     }
 
     public function index(Request $request)
     {
+        $group = ConfigData::findGroup($request->get('groupId'));
+        if ($group !== null && !$this->authz->canViewGroup($group)) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $data = ConfigData::getGroupVolunteers($request->get("groupId"));
 
         if (count($data) > 0) {
@@ -36,9 +44,16 @@ class GroupVolunteerController extends Controller
 
     public function store(Request $request)
     {
+        $group = ConfigData::findGroup($request->get('groupId'));
+        if ($group === null) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        if (!$this->authz->canManageGroup($group)) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $volunteers = json_decode($request->getContent());
         $groupId = $request->get('groupId');
-        $serviceBodyId = $request->get('serviceBodyId') ?? null;
 
         $existingRecord = ConfigData::where('parent_id', $groupId)
             ->where('data_type', DataType::YAP_GROUP_VOLUNTEERS_V2)
@@ -49,7 +64,7 @@ class GroupVolunteerController extends Controller
             ConfigData::updateGroupVolunteers($groupId, $volunteers);
         } else {
             // Otherwise, create a new record
-            ConfigData::createGroupVolunteers($serviceBodyId, $groupId, $volunteers);
+            ConfigData::createGroupVolunteers($group->service_body_id, $groupId, $volunteers);
         }
 
         return self::index($request);

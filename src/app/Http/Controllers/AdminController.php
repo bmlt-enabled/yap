@@ -65,6 +65,9 @@ class AdminController extends Controller
         if ($page == "voicemail" && empty($request->query("service_body_id"))) {
             return redirect("admin/service-bodies");
         }
+        if ($page == "voicemail" && !$this->authz->canAccessServiceBody($request->query("service_body_id"))) {
+            return redirect("admin/service-bodies");
+        }
 
         $data = [
             "canManageUsers" => $this->authz->canManageUsers(),

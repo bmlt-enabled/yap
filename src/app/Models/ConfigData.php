@@ -192,6 +192,13 @@ class ConfigData extends Model
             ->update(['data' => json_encode($volunteerDataArray)]);
     }
 
+    public static function findGroup($id) : ?ConfigData
+    {
+        return self::where('id', $id)
+            ->where('data_type', DataType::YAP_GROUPS_V2)
+            ->first();
+    }
+
     public static function deleteGroup($id) : int
     {
         $group = self::select(['id'])

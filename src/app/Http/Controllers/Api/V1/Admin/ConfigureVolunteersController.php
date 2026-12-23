@@ -5,6 +5,7 @@ namespace app\Http\Controllers\Api\V1\Admin;
 use App\Constants\DataType;
 use App\Http\Controllers\Controller;
 use App\Models\ConfigData;
+use App\Services\AuthorizationService;
 use App\Structures\Volunteer;
 use App\Structures\VolunteerData;
 use Illuminate\Http\JsonResponse;
@@ -14,14 +15,20 @@ use stdClass;
 class ConfigureVolunteersController extends Controller
 {
     protected ConfigData $configData;
+    private AuthorizationService $authz;
 
-    public function __construct(ConfigData $configData)
+    public function __construct(ConfigData $configData, AuthorizationService $authz)
     {
+        $this->authz = $authz;
         $this->configData = $configData;
     }
 
     public function index(Request $request): JsonResponse
     {
+        if (!$this->authz->canAccessServiceBody($request->get('serviceBodyId'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $data = ConfigData::getVolunteers($request->get("serviceBodyId"));
 
         if (count($data) > 0) {
@@ -38,6 +45,10 @@ class ConfigureVolunteersController extends Controller
 
     public function store(Request $request)
     {
+        if (!$this->authz->canAccessServiceBody($request->get('serviceBodyId'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $volunteers = json_decode($request->getContent());
         $serviceBodyId = $request->get('serviceBodyId');
 

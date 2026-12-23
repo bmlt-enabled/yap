@@ -1,6 +1,9 @@
 # Release Notes
 
 ### 4.5.5 (UNRELEASED)
+* Security: requests can no longer set the Twilio credentials or the BMLT aggregator address. `twilio_account_sid`, `twilio_auth_token` and `tomato_url` are ignored in a URL or webhook, with or without `override_`. If a webhook URL uses them, set them in `config.php` or on the service body and use `override_service_body_id` instead. In `custom_query`, `{SETTING_...}` now only works for settings shown on the Settings page.
+* Security: admin users can only reach service bodies they have rights to. The reports, settings, call handling, volunteer, volunteer schedule, volunteer group and voicemail pages and endpoints now refuse any other service body. Groups shared with a service body can still be used by it. The call detail report no longer puts the requested service body ID into its SQL.
+* The map report downloads cover every service body in the report, not only the first.
 * Fixed voicemail links in texts and emails returning "502 Bad Gateway" for service bodies that have their own Twilio account. The `/media` link always used the Twilio credentials in `config.php`; it now uses the ones configured for the account that owns the recording. Links that were already sent start working too.
 * Volunteers with a 24/7 shift are now routed calls in the last minute of the day. The **24/7** button saves each day's shift as 12:00 AM to 11:59 PM, and routing ended it at 23:59:00, so a helpline with only 24/7 volunteers had nobody on shift until midnight and calls usually went to voicemail. A shift that ends at 11:59 PM now runs until midnight. Saved shifts don't need to be changed, and every other end time works as before. [#1717] [#1719]
 
