@@ -22,18 +22,9 @@ class TwilioService extends Service
     {
         parent::__construct(App::make(SettingsService::class));
         try {
-            $httpClient = null;
-            if (FakeTwilioStore::enabled()) {
-                Log::warning('Twilio fake mode enabled: outbound Twilio API requests are recorded, not sent');
-                $httpClient = new FakeTwilioHttpClient(new FakeTwilioStore());
-            }
-
-            $this->client = new Client(
+            $this->client = $this->clientFor(
                 $this->settings->get("twilio_account_sid"),
-                $this->settings->get("twilio_auth_token"),
-                null,
-                null,
-                $httpClient
+                $this->settings->get("twilio_auth_token")
             );
         } catch (ConfigurationException $e) {
             Log::critical("Missing Twilio Credentials");
@@ -46,20 +37,39 @@ class TwilioService extends Service
         return $this->client;
     }
 
+    /**
+     * A client with the given credentials, for $accountSid's resources when
+     * that isn't the credentials' own account.
+     */
+    public function clientFor(?string $username, ?string $authToken, ?string $accountSid = null): Client
+    {
+        $httpClient = null;
+        if (FakeTwilioStore::enabled()) {
+            Log::warning('Twilio fake mode enabled: outbound Twilio API requests are recorded, not sent');
+            $httpClient = new FakeTwilioHttpClient(new FakeTwilioStore());
+        }
+
+        return new Client($username, $authToken, $accountSid, null, $httpClient);
+    }
+
     public function hup($callSid): void
     {
         $this->client()->calls($callSid)->update(array('status' => TwilioCallStatus::COMPLETED));
     }
 
     /**
-     * Delete a recording from the Twilio account. A 404 means it is already gone.
+     * Delete a recording from the Twilio account that has it. A 404 from that
+     * account's own credentials means it is already gone; from another
+     * account's it may only mean that they can't see it.
+     *
+     * @param array{string, string} $credentials from RecordingCredentialsService
      */
-    public function deleteRecording(string $recordingSid): void
+    public function deleteRecording(string $recordingSid, string $accountSid, array $credentials): void
     {
         try {
-            $this->client()->recordings($recordingSid)->delete();
+            $this->clientFor($credentials[0], $credentials[1], $accountSid)->recordings($recordingSid)->delete();
         } catch (RestException $e) {
-            if ($e->getStatusCode() === 404) {
+            if ($e->getStatusCode() === 404 && $credentials[0] === $accountSid) {
                 Log::info("Twilio recording {$recordingSid} was already deleted");
                 return;
             }

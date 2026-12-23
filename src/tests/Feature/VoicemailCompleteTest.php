@@ -11,6 +11,7 @@ use App\Constants\VolunteerType;
 use App\Http\Controllers\MediaController;
 use App\Models\ConfigData;
 use App\Models\Session;
+use App\Services\RecordingCredentialsService;
 use App\Services\RootServerService;
 use App\Services\VoicemailService;
 use App\Structures\ServiceBodyCallHandling;
@@ -46,7 +47,7 @@ beforeEach(function () {
     $this->callerNumber = "+17325551212";
     $this->recordingUrl = "http://demo.bmlt.app/wp-content/uploads/2025/08/file_example_MP3_700KB_trimmedv2";
     // Notifications link to the signed /media proxy, not the raw recording URL.
-    $this->proxyUrl = MediaController::proxyUrl($this->recordingUrl);
+    $this->proxyUrl = MediaController::proxyUrl($this->recordingUrl, RecordingCredentialsService::CONFIG);
 });
 
 test('voicemail complete send sms using primary contact', function ($method) {
@@ -736,5 +737,5 @@ test('voicemail email is still sent without an attachment when the recording fet
     // Twilio's error body must not be attached as an "mp3"; the signed link
     // in the body still lets the recipient play the recording.
     expect($mailer->getAttachments())->toBe([]);
-    expect($mailer->AltBody)->toContain(MediaController::proxyUrl($twilioRecordingUrl));
+    expect($mailer->AltBody)->toContain(MediaController::proxyUrl($twilioRecordingUrl, RecordingCredentialsService::CONFIG));
 });

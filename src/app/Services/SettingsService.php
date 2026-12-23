@@ -288,6 +288,14 @@ class SettingsService
         return null;
     }
 
+    /**
+     * The value from config.php alone, ignoring the request and the session.
+     */
+    public function getConfigured(string $name): mixed
+    {
+        return $this->settings[$name] ?? null;
+    }
+
     public function source($name): string
     {
         if (request()->has($name)) {

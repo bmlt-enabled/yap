@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\FakeTwilio\FakeTwilioStore;
-use App\Services\SettingsService;
+use App\Services\RecordingCredentialsService;
 use GuzzleHttp\Psr7\Response as Psr7Response;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
@@ -18,32 +18,28 @@ use Illuminate\Support\Facades\URL;
  * Twilio now enforces HTTP Basic Auth on stored media URLs, so a raw
  * api.twilio.com recording link returns a 401 to anyone clicking it from an
  * email, SMS, or the admin UI. This endpoint authenticates to Twilio
- * server-side with the configured Account SID / Auth Token and streams the
- * audio back to the client.
+ * server-side and streams the audio back to the client. The link's `source`
+ * decides whose credentials are used: see RecordingCredentialsService.
  *
  * The endpoint is public (recipients of voicemail notifications are not logged
- * in) but is protected by a Laravel signed URL: the `recording` parameter is
- * HMAC-signed with the app key, so it cannot be tampered with or forged to
- * proxy an arbitrary URL. As defense-in-depth the recording host is also
- * restricted to Twilio.
+ * in) but is protected by a Laravel signed URL: the parameters are
+ * HMAC-signed with the app key, so they cannot be tampered with or forged to
+ * proxy an arbitrary URL. The signature only proves that Yap built the link,
+ * and the URL in it came from a webhook, so anything that isn't exactly a
+ * Twilio recording is refused before any credentials are used.
  *
  * This is not a Twilio webhook, so it sits outside the twilio.signature
  * middleware group in routes/web.php.
  */
 class MediaController extends Controller
 {
-    // Twilio serves stored recordings from this host. RecordingUrl values in
-    // webhook callbacks look like:
-    //   https://api.twilio.com/2010-04-01/Accounts/AC.../Recordings/RE...
-    private const TWILIO_MEDIA_HOST = "api.twilio.com";
-
     public const FAKE_RECORDING_BODY = "FAKE-TWILIO-RECORDING";
 
-    protected SettingsService $settings;
+    protected RecordingCredentialsService $credentials;
 
-    public function __construct(SettingsService $settings)
+    public function __construct(RecordingCredentialsService $credentials)
     {
-        $this->settings = $settings;
+        $this->credentials = $credentials;
     }
 
     /**
@@ -51,14 +47,17 @@ class MediaController extends Controller
      * link points at this controller and can be safely embedded in emails,
      * SMS, and the admin UI. Returns an empty string when no recording is
      * available so callers can render nothing rather than a broken link.
+     *
+     * $source is whose Twilio token may fetch the recording, from
+     * RecordingCredentialsService.
      */
-    public static function proxyUrl(?string $recordingUrl): string
+    public static function proxyUrl(?string $recordingUrl, int $source): string
     {
         if (empty($recordingUrl)) {
             return "";
         }
 
-        return URL::signedRoute("media", ["recording" => $recordingUrl]);
+        return URL::signedRoute("media", ["recording" => $recordingUrl, "source" => $source]);
     }
 
     public function stream(Request $request)
@@ -68,20 +67,20 @@ class MediaController extends Controller
         }
 
         $recordingUrl = $request->query("recording");
-        if (!is_string($recordingUrl)
-            || $recordingUrl === ""
-            || parse_url($recordingUrl, PHP_URL_SCHEME) !== "https"
-            || parse_url($recordingUrl, PHP_URL_HOST) !== self::TWILIO_MEDIA_HOST) {
-            abort(403, "Unsupported media host.");
+        $recording = RecordingCredentialsService::parseUrl($recordingUrl);
+        if ($recording === null) {
+            abort(403, "Unsupported media URL.");
         }
 
+        // Links sent before #1744 have no source.
+        $source = $request->query("source");
         $mediaUrl = sprintf("%s.mp3", $recordingUrl);
         $response = FakeTwilioStore::enabled()
             ? $this->fakeRecording($mediaUrl)
-            : Http::withBasicAuth(
-                $this->settings->get("twilio_account_sid"),
-                $this->settings->get("twilio_auth_token")
-            )->get($mediaUrl);
+            : $this->fetchRecording(
+                $this->credentials->candidates($recording["account"], $source === null ? null : intval($source)),
+                $mediaUrl
+            );
 
         if (!$response->successful()) {
             Log::error(sprintf(
@@ -96,6 +95,25 @@ class MediaController extends Controller
             ->header("Content-Type", "audio/mpeg")
             ->header("Content-Disposition", 'inline; filename="recording.mp3"')
             ->header("Cache-Control", "private, max-age=3600");
+    }
+
+    /**
+     * Fetch the recording, moving on to the next credentials only when Twilio
+     * rejects the current ones. With none to try, that counts as a rejection.
+     *
+     * @param list<array{string, string}> $candidates
+     */
+    private function fetchRecording(array $candidates, string $mediaUrl): Response
+    {
+        $response = new Response(new Psr7Response(401));
+        foreach ($candidates as [$username, $authToken]) {
+            $response = Http::withBasicAuth($username, $authToken)->get($mediaUrl);
+            if (!in_array($response->status(), [401, 403], true)) {
+                break;
+            }
+        }
+
+        return $response;
     }
 
     /**

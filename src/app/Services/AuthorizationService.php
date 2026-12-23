@@ -43,6 +43,17 @@ class AuthorizationService
         return $this->isTopLevelAdmin() || in_array($serviceBodyId, $this->getServiceBodyRights());
     }
 
+    /**
+     * Whether the user may see reports for a service body. 0 also covers the
+     * records that belong to no service body.
+     */
+    public function canReportOn($serviceBodyId): bool
+    {
+        return intval($serviceBodyId) == 0
+            ? $this->isRootServiceBodyAdmin()
+            : $this->canAccessServiceBody($serviceBodyId);
+    }
+
     public function callsid($callsid, $event_id): bool
     {
         $recordEvent = RecordEvent::where('callsid', $callsid)->where('event_id', $event_id)->first();

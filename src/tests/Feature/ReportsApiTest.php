@@ -37,7 +37,7 @@ test('get cdr no auth', function () {
 });
 
 test('validate sample cdr phone', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
 
@@ -101,7 +101,7 @@ test('validate sample cdr phone', function () {
 });
 
 test('validate sample cdr sms', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = 44;
@@ -164,7 +164,7 @@ test('validate sample cdr sms', function () {
 });
 
 test('validate sample cdr sms with caller consent event', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = 44;
@@ -233,7 +233,7 @@ test('validate sample cdr sms with caller consent event', function () {
 });
 
 test('validate sample map metrics', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = "44";
@@ -278,7 +278,7 @@ test('validate sample map metrics', function () {
 });
 
 test('validate sample map metrics poi csv', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
 
     $service_body_id = "44";
@@ -328,7 +328,7 @@ test('map metrics skip events without coordinates', function (?string $format) {
     // HelplineController (and 4.5.x before it) stores "coordinates": null when
     // it has none for the gathered address; those events have nothing to map
     // and must not turn the whole report into a 500 (#1684).
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $service_body_id = "44";
     $date_range_start = $this->settings->getCurrentTime();
@@ -377,7 +377,7 @@ test('map metrics skip events without coordinates', function (?string $format) {
 })->with(['json' => [null], 'csv' => ['csv']]);
 
 test('validate sample metrics', function () {
-    Sanctum::actingAs(User::factory()->create());
+    Sanctum::actingAs(User::factory()->admin()->create());
     ;
     $service_body_id = 1053;
     $date_range_start = "2023-01-03 00:00:00";

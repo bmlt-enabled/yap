@@ -78,8 +78,7 @@ class CdrController extends Controller
     {
         $serviceBodyId = $request->get('service_body_id');
 
-        // Validate access to service_body_id=0 (unattached records)
-        if (intval($serviceBodyId) == 0 && !$this->authorizationService->isRootServiceBodyAdmin()) {
+        if (!$this->authorizationService->canReportOn($serviceBodyId)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 

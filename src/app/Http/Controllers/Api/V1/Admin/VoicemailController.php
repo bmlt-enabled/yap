@@ -113,15 +113,17 @@ class VoicemailController extends Controller
             return response()->json(['message' => 'Not authorized'], 403);
         }
 
-        $voicemails = array_map(function ($voicemail) {
+        $voicemails = $this->voicemailRepository->get($serviceBodyId);
+        $sources = $this->voicemailRepository->sources($serviceBodyId, array_column($voicemails, 'meta'));
+        $voicemails = array_map(function ($voicemail) use ($sources) {
             // Twilio enforces HTTP Basic Auth on recordings, so the SPA plays
             // them through the signed /media proxy rather than the raw URL.
             $meta = is_string($voicemail['meta'] ?? null) ? json_decode($voicemail['meta']) : null;
             $voicemail['recording_url'] = isset($meta->url) && is_string($meta->url)
-                ? MediaController::proxyUrl($meta->url)
+                ? MediaController::proxyUrl($meta->url, $sources[$voicemail['meta']])
                 : null;
             return $voicemail;
-        }, $this->voicemailRepository->get($serviceBodyId));
+        }, $voicemails);
 
         return response()->json([
             'data' => $voicemails,
@@ -395,6 +397,7 @@ class VoicemailController extends Controller
             return response()->json(['message' => 'No voicemails selected'], 400);
         }
 
+        $sources = $this->voicemailRepository->sourcesForCalls($serviceBodyId, array_filter($callsids, 'is_string'));
         $deleted = [];
         $failed = [];
         foreach ($callsids as $callsid) {
@@ -404,7 +407,7 @@ class VoicemailController extends Controller
             }
 
             try {
-                $removed = $this->voicemailRepository->delete($serviceBodyId, $callsid);
+                $removed = $this->voicemailRepository->delete($serviceBodyId, $callsid, $sources);
             } catch (RestException) {
                 $failed[] = ['callsid' => $callsid, 'message' => 'Could not delete the Twilio recording'];
                 continue;
