@@ -4,6 +4,8 @@ use App\Constants\EventId;
 use App\Models\ConfigData;
 use App\Models\RecordEvent;
 use App\Models\User;
+use App\Services\RecordingCredentialsService;
+use App\Services\SettingsService;
 use App\Services\TwilioService;
 use App\Structures\Settings;
 use Illuminate\Support\Facades\Http;
@@ -27,6 +29,14 @@ function sourceCredentials(int $serviceBodyId, string $sid, string $token): void
         'twilio_account_sid' => $sid,
         'twilio_auth_token' => $token,
     ]));
+}
+
+function sourceConfigAccount(string $sid, string $token): void
+{
+    $settings = new SettingsService();
+    $settings->set('twilio_account_sid', $sid);
+    $settings->set('twilio_auth_token', $token);
+    app()->instance(SettingsService::class, $settings);
 }
 
 /** Deliver voicemail-complete in a call of its own, signed with $token as Twilio would. */
@@ -94,17 +104,57 @@ test('a service body plays its own voicemail', function () {
     $this->get(listedLink(SOURCE_A))->assertOk();
 });
 
-test('a service body that inherits its parent\'s credentials plays its voicemail', function (bool $storedBefore) {
+test('a service body that inherits its parent\'s credentials plays its voicemail', function () {
     sourceCredentials(SOURCE_PARENT, 'ACaaa', 'token-a');
 
-    if ($storedBefore) {
-        RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_A]), null);
-    } else {
-        completeVoicemail(['service_body_id' => SOURCE_A, 'RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
-    }
+    completeVoicemail(['service_body_id' => SOURCE_A, 'RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
 
     $this->get(listedLink(SOURCE_A))->assertOk();
-})->with(['stored before' => true, 'new' => false]);
+});
+
+test('a service body that clears its credentials does not gain its parent\'s or config.php\'s', function () {
+    sourceConfigAccount('ACbbb', 'token-b');
+    sourceCredentials(SOURCE_PARENT, 'ACbbb', 'token-b');
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+    completeVoicemail(['service_body_id' => SOURCE_A, 'RecordingUrl' => SOURCE_RECORDING_B], 'token-a')->assertOk();
+
+    ConfigData::updateServiceBodyConfiguration(SOURCE_A, new Settings((object) ['title' => 'cleared']));
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+});
+
+test('a voicemail stored without a source never uses the parent\'s token', function () {
+    sourceCredentials(SOURCE_PARENT, 'ACbbb', 'token-b');
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_B]), null);
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+});
+
+test('a voicemail stored without a source plays from the config.php account as before', function () {
+    sourceConfigAccount('ACbbb', 'token-b');
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_A, json_encode(['url' => SOURCE_RECORDING_B]), null);
+
+    $this->get(listedLink(SOURCE_A))->assertOk();
+});
+
+test('a service body with its own account cannot play the config.php account\'s recordings', function () {
+    sourceConfigAccount('ACbbb', 'token-b');
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+
+    completeVoicemail(['service_body_id' => SOURCE_A, 'RecordingUrl' => SOURCE_RECORDING_B], 'token-a')->assertOk();
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+});
+
+test('a call that came in on the config.php account plays after being routed on', function () {
+    sourceConfigAccount('ACbbb', 'token-b');
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+    session()->put('override_service_body_id', SOURCE_A);
+
+    completeVoicemail(['RecordingUrl' => SOURCE_RECORDING_B], 'token-b')->assertOk();
+
+    $this->get(listedLink(SOURCE_A))->assertOk();
+});
 
 test('a call routed on to another service body keeps the account it came in on', function () {
     // The call came in on B's number and was routed to A, which has its own account.
@@ -119,16 +169,29 @@ test('a call routed on to another service body keeps the account it came in on',
     $this->get(listedLink(SOURCE_A))->assertOk();
 });
 
-test('a token no service body has does not vouch for another\'s recording', function () {
+test('a token no service body has vouches for nobody', function (int $serviceBodyId) {
     sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
     sourceCredentials(SOURCE_B, 'ACbbb', 'token-b');
-    session()->put('override_service_body_id', SOURCE_A);
-    session()->put('override_twilio_account_sid', 'ACbbb');
+    // As when a service body's token is changed during a call.
+    session()->put('override_twilio_account_sid', 'ACaaa');
     session()->put('override_twilio_auth_token', 'unknown-token');
+    session()->put('call_state', 'STARTED');
 
-    completeVoicemail(['RecordingUrl' => SOURCE_RECORDING_B], 'unknown-token')->assertOk();
+    completeVoicemail(['service_body_id' => $serviceBodyId, 'RecordingUrl' => SOURCE_RECORDING_B], 'unknown-token')->assertOk();
 
-    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+    $meta = json_decode(RecordEvent::where('event_id', EventId::VOICEMAIL)->sole()->meta);
+    expect($meta->source)->toBe(RecordingCredentialsService::NOBODY);
+    $this->get(listedLink($serviceBodyId))->assertStatus(502);
+})->with(['naming itself' => SOURCE_A, 'naming the other' => SOURCE_B]);
+
+test('service bodies sharing an account each vouch for their own voicemail', function () {
+    sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+    sourceCredentials(SOURCE_B, 'ACaaa', 'token-a');
+    completeVoicemail(['service_body_id' => SOURCE_B, 'RecordingUrl' => SOURCE_RECORDING_A], 'token-a')->assertOk();
+
+    ConfigData::updateServiceBodyConfiguration(SOURCE_A, new Settings((object) ['title' => 'cleared']));
+
+    $this->get(listedLink(SOURCE_B))->assertOk();
 });
 
 test('reports refuse a service body the user has no rights to', function (string $report, string $recurse) {

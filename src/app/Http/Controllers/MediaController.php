@@ -55,8 +55,8 @@ class MediaController extends Controller
      * SMS, and the admin UI. Returns an empty string when no recording is
      * available so callers can render nothing rather than a broken link.
      *
-     * $source is the service body whose Twilio token may fetch the recording,
-     * from RecordingCredentialsService.
+     * $source is whose Twilio token may fetch the recording, from
+     * RecordingCredentialsService.
      */
     public static function proxyUrl(?string $recordingUrl, int $source): string
     {

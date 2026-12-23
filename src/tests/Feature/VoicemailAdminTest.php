@@ -8,6 +8,7 @@ use App\Models\Record;
 use App\Models\RecordEvent;
 use App\Models\User;
 use App\Repositories\VoicemailRepository;
+use App\Services\RecordingCredentialsService;
 use App\Services\TwilioService;
 use Carbon\Carbon;
 use Laravel\Sanctum\Sanctum;
@@ -111,7 +112,7 @@ test('voicemail list returns a signed media proxy url for playback', function ()
         ->json('data.0.recording_url');
 
     // Twilio media needs Basic Auth, so the SPA gets the /media proxy, never the raw URL.
-    expect($recordingUrl)->toBe(MediaController::proxyUrl($twilioUrl, 44));
+    expect($recordingUrl)->toBe(MediaController::proxyUrl($twilioUrl, RecordingCredentialsService::CONFIG));
     expect(parse_url($recordingUrl, PHP_URL_PATH))->toBe('/media');
     parse_str(parse_url($recordingUrl, PHP_URL_QUERY), $query);
     expect($query['recording'])->toBe($twilioUrl);

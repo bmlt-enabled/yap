@@ -3,6 +3,7 @@
 use App\Http\Controllers\MediaController;
 use App\Models\ConfigData;
 use App\Services\FakeTwilio\FakeTwilioStore;
+use App\Services\RecordingCredentialsService;
 use App\Structures\Settings;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
@@ -265,14 +266,26 @@ test('a session holding another service body\'s credentials does not open its re
     $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACtwo"), 1))->assertStatus(502);
 });
 
-test('a link still opens config.php account and subaccount recordings', function () {
+test('a link whose source is config.php opens that account and its subaccounts', function () {
     $this->utility->settings->set("twilio_account_sid", "ACparent");
     $this->utility->settings->set("twilio_auth_token", "parent-token");
     configureServiceBodyTwilio(1, "ACone", "token-one");
     fakeTwilioMediaAccepting("ACparent:parent-token");
 
-    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACparent"), 1))->assertStatus(200);
-    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACsubaccount"), 1))->assertStatus(200);
+    $config = RecordingCredentialsService::CONFIG;
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACparent"), $config))->assertStatus(200);
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACsubaccount"), $config))->assertStatus(200);
+    // Not for a service body's link, even once it has no token of its own.
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACparent"), 1))->assertStatus(502);
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACsubaccount"), 1))->assertStatus(502);
+    $this->get(MediaController::proxyUrl(mediaRecordingUrl("ACparent"), 2))->assertStatus(502);
+});
+
+test('a link nobody vouched for uses no credentials', function () {
+    Http::fake();
+
+    $this->get(MediaController::proxyUrl($this->recordingUrl, RecordingCredentialsService::NOBODY))->assertStatus(502);
+    Http::assertNothingSent();
 });
 
 test('the source of a link cannot be changed or removed', function () {

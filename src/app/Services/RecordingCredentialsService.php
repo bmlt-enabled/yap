@@ -10,64 +10,52 @@ use App\Models\ConfigData;
  * A voicemail's recording URL comes from a webhook, and an admin controls the
  * webhooks their own service body signs. So neither the account in the URL nor
  * an account SID saved on a service body proves whose recording it is; only the
- * auth token does. Each link therefore names its source: the service body whose
- * token vouches for the recording. Only that token, never another service
- * body's, is used to fetch it.
+ * auth token does. Each link therefore names its source, which is whose token
+ * vouched for the recording: a service body's id, CONFIG or NOBODY. Only that
+ * token is used to fetch it, whatever is configured later.
  */
 class RecordingCredentialsService extends Service
 {
-    private RootServerService $rootServer;
+    /** The account in config.php. */
+    public const CONFIG = 0;
+
+    /** A token Yap doesn't know, so no credentials are used. */
+    public const NOBODY = -1;
 
     /** @var array<int, array{sid: string, token: string}>|null */
     private ?array $configured = null;
 
-    public function __construct(SettingsService $settings, RootServerService $rootServer)
-    {
-        parent::__construct($settings);
-        $this->rootServer = $rootServer;
-    }
-
     /**
-     * The source of a recording Twilio is reporting in the current webhook: the
-     * service body whose token validated it. That isn't always the one the
-     * voicemail is for, because a call can be routed on to another service body.
+     * The source of a recording Twilio is reporting in the current webhook:
+     * whose token validated it. That isn't always the service body the
+     * voicemail is for, because a call can be routed on to another one.
      */
     public function sourceOfCurrentCall(): int
     {
         $tokenInUse = (string) $this->settings->get('twilio_auth_token');
-        if ($tokenInUse !== '' && $tokenInUse !== $this->defaultCredentials()[1]) {
-            foreach ($this->configured() as $serviceBodyId => $credentials) {
-                if (hash_equals($credentials['token'], $tokenInUse)) {
-                    return $serviceBodyId;
-                }
-            }
+        if ($tokenInUse === $this->defaultCredentials()[1]) {
+            return self::CONFIG;
         }
 
-        return intval($this->settings->get('service_body_id'));
+        $matches = array_keys(array_filter(
+            $this->configured(),
+            fn (array $credentials) => $credentials['token'] !== '' && hash_equals($credentials['token'], $tokenInUse)
+        ));
+        // Service bodies can share an account. Prefer the voicemail's own, so
+        // that it doesn't depend on another's settings.
+        $serviceBodyId = intval($this->settings->get('service_body_id'));
+
+        return in_array($serviceBodyId, $matches, true) ? $serviceBodyId : ($matches[0] ?? self::NOBODY);
     }
 
     /**
-     * The service body that supplies this one's token: itself or the nearest
-     * parent that has one, as in SessionService. Itself when none has.
+     * The source of a voicemail stored before sources were (#1744): the service
+     * body's own token, or config.php, which every voicemail used until then.
+     * Never a parent's token: nothing shows that it vouched for the recording.
      */
-    public function sourceFor(int $serviceBodyId): int
+    public function sourceOfOldVoicemail(int $serviceBodyId): int
     {
-        $configured = $this->configured();
-        if (array_filter(array_column($configured, 'token')) === []) {
-            return $serviceBodyId;
-        }
-
-        $visited = [];
-        $id = $serviceBodyId;
-        while ($id > 0 && !isset($visited[$id])) {
-            if (($configured[$id]['token'] ?? '') !== '') {
-                return $id;
-            }
-            $visited[$id] = true;
-            $id = intval($this->rootServer->getServiceBody($id)?->parent_id);
-        }
-
-        return $serviceBodyId;
+        return ($this->configured()[$serviceBodyId]['token'] ?? '') !== '' ? $serviceBodyId : self::CONFIG;
     }
 
     /**
@@ -81,22 +69,27 @@ class RecordingCredentialsService extends Service
     public function candidates(string $accountSid, ?int $source): array
     {
         $default = $this->defaultCredentials();
+        if ($source === self::CONFIG) {
+            return [$default];
+        }
+
         $configured = $this->configured();
-        $owners = array_filter($configured, fn (array $credentials) => $credentials['sid'] === $accountSid);
+        if ($source !== null) {
+            $token = $configured[$source]['token'] ?? '';
 
-        $tokens = $source === null
-            ? array_column($owners, 'token')
-            : [$configured[$source]['token'] ?? ''];
-        $candidates = array_map(
-            fn (string $token) => [$accountSid, $token],
-            array_values(array_filter($tokens, fn (string $token) => $token !== ''))
-        );
+            return $token === '' ? [] : [[$accountSid, $token]];
+        }
 
+        $candidates = [];
+        foreach ($configured as $credentials) {
+            if ($credentials['sid'] === $accountSid && $credentials['token'] !== '') {
+                $candidates[] = [$accountSid, $credentials['token']];
+            }
+        }
         if ($default[0] === $accountSid) {
             array_unshift($candidates, $default);
-        } elseif ($source === null || $owners === []) {
-            // A parent account's credentials also open its subaccounts'
-            // recordings, so not when the account is a service body's own.
+        } else {
+            // A parent account's credentials also open its subaccounts' recordings.
             $candidates[] = $default;
         }
 
