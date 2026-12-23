@@ -343,3 +343,70 @@ test('per-service-body auth token is not re-applied mid-call once call_state exi
     // Signed with the global token, but session still holds a stale override.
     $response->assertStatus(403);
 });
+
+/**
+ * A POST signed with a token the sender made up, on an install with its own token.
+ *
+ * @param  array<string, mixed>  $overrides
+ */
+function callRouteSignedWithForgedToken(string $method, string $uri, array $overrides)
+{
+    session()->forget('override_twilio_auth_token');
+    app(SettingsService::class)->set('twilio_auth_token', TWILIO_SIG_TOKEN);
+
+    $parameters = array_merge(twilioWebhookParameters(), $overrides);
+    $signedUrl = 'http://localhost' . $uri . ($method === 'GET' ? '?' . http_build_query($parameters) : '');
+    $signature = (new RequestValidator('forged-token'))
+        ->computeSignature($signedUrl, $method === 'GET' ? [] : $parameters);
+
+    return callTwilioRoute($method, $uri, $parameters, ['HTTP_X_TWILIO_SIGNATURE' => $signature]);
+}
+
+test('a request cannot supply the auth token its own signature is checked with', function ($method) {
+    callRouteSignedWithForgedToken($method, '/input-method.php', ['override_twilio_auth_token' => 'forged-token'])
+        ->assertStatus(403);
+
+    expect(session()->has('override_twilio_auth_token'))->toBeFalse();
+})->with(['GET', 'POST']);
+
+test('a request without a signature cannot leave credentials in the session for a later one', function () {
+    session()->forget('override_twilio_auth_token');
+
+    // Not a Twilio route, so nothing checks a signature here.
+    $this->get('/api/v1/version?override_twilio_auth_token=forged-token&override_twilio_account_sid=ACforged');
+
+    expect(session()->has('override_twilio_auth_token'))->toBeFalse()
+        ->and(session()->has('override_twilio_account_sid'))->toBeFalse();
+});
+
+test('a request cannot replace the credentials the call already has', function () {
+    session()->put('override_twilio_account_sid', 'ACservicebody');
+
+    callSignedTwilioRoute('POST', '/', twilioWebhookParameters() + [
+        'override_twilio_account_sid' => 'ACforged',
+        'override_twilio_auth_token' => 'forged-token',
+    ])->assertStatus(200);
+
+    expect(session()->get('override_twilio_auth_token'))->toBe(TWILIO_SIG_TOKEN)
+        ->and(session()->get('override_twilio_account_sid'))->toBe('ACservicebody');
+});
+
+// The session store reads a dot in a key as nesting, and JSON keys can hold one.
+test('a JSON key with a dot cannot reach the credentials or other session values', function () {
+    session()->forget('override_twilio_auth_token');
+
+    $this->postJson('/api/v1/login', [
+        'override_twilio_auth_token.x' => 'forged-token',
+        'call_token.override_' => 'forged',
+    ]);
+
+    expect(session()->has('override_twilio_auth_token'))->toBeFalse()
+        ->and(session()->has('call_token'))->toBeFalse();
+});
+
+test('a request can still override other settings for the call', function () {
+    callSignedTwilioRoute('POST', '/', twilioWebhookParameters() + ['override_title' => 'Another title'])
+        ->assertStatus(200);
+
+    expect(session()->get('override_title'))->toBe('Another title');
+});

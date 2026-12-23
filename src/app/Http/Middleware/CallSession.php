@@ -4,10 +4,12 @@ namespace App\Http\Middleware;
 
 use App\Repositories\ReportsRepository;
 use App\Services\SessionService;
+use App\Services\SettingsService;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
 
 class CallSession
 {
@@ -67,11 +69,32 @@ class CallSession
 
         // Override specific values for the session
         foreach ($request->all() as $key => $value) {
-            if (str_contains($key, "override_")) {
+            if ($this->isRequestOverride((string) $key)) {
                 $request->session()->put($key, $value);
             }
         }
 
         return $next($request);
+    }
+
+    /**
+     * Whether a request parameter is a setting override the session may keep.
+     * The session reads a dot in a key as nesting, so the part before the first
+     * dot is the value it would change. This runs before the request's signature
+     * is checked.
+     */
+    private function isRequestOverride(string $key): bool
+    {
+        $name = explode('.', $key, 2)[0];
+        if (!str_starts_with($name, 'override_')) {
+            return false;
+        }
+
+        if (in_array(substr($name, strlen('override_')), SettingsService::NOT_FROM_REQUEST, true)) {
+            Log::warning("Ignored $name in a request: it can only be set in config.php or on a service body");
+            return false;
+        }
+
+        return true;
     }
 }

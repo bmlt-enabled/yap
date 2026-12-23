@@ -265,10 +265,27 @@ class SettingsService
         );
     }
 
+    /**
+     * Settings that never come from a request, as a parameter or as an
+     * override_ one: the Twilio credentials, which the request's own signature is
+     * checked with, and the address yap sends BMLT queries to.
+     */
+    public const NOT_FROM_REQUEST = ['twilio_account_sid', 'twilio_auth_token', 'tomato_url'];
+
+    /**
+     * The value of a setting that may be put in a URL, or null for one that
+     * isn't public, such as a credential.
+     */
+    public function publicValue(string $name): mixed
+    {
+        return ($this->allowlist[$name]['hidden'] ?? true) ? null : $this->get($name);
+    }
+
     public function get($name)
     {
         if (isset($this->allowlist[$name]) && $this->allowlist[$name]['overridable']) {
-            if (request()->has($name) && $this->allowlist[$name]['hidden'] !== true) {
+            if (request()->has($name) && $this->allowlist[$name]['hidden'] !== true
+                && !in_array($name, self::NOT_FROM_REQUEST, true)) {
                 return request()->get($name);
             } elseif (session()->has("override_" . $name)) {
                 return session()->get("override_" . $name);
@@ -298,7 +315,7 @@ class SettingsService
 
     public function source($name): string
     {
-        if (request()->has($name)) {
+        if (request()->has($name) && !in_array($name, self::NOT_FROM_REQUEST, true)) {
             return SettingSource::QUERYSTRING;
         } elseif (session()->has("override_" . $name)) {
             return SettingSource::SESSION;

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ConfigData;
+use App\Services\AuthorizationService;
 use App\Services\VolunteerService;
 use App\Structures\Group;
 use Illuminate\Http\Request;
@@ -17,9 +18,11 @@ use Illuminate\Http\Request;
 class GroupController extends Controller
 {
     protected VolunteerService $volunteerService;
+    private AuthorizationService $authz;
 
-    public function __construct(VolunteerService $volunteerService)
+    public function __construct(VolunteerService $volunteerService, AuthorizationService $authz)
     {
+        $this->authz = $authz;
         $this->volunteerService = $volunteerService;
     }
 
@@ -81,6 +84,10 @@ class GroupController extends Controller
      */
     public function index(Request $request)
     {
+        if (!$this->authz->canAccessServiceBody($request->get('serviceBodyId'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $groupsData = $this
             ->getGroupsData(intval($request->get("serviceBodyId")), boolval($request->get("manage") ?? false));
         return response()->json($groupsData)->header("Content-Type", "application/json");
@@ -161,10 +168,18 @@ class GroupController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $group = ConfigData::findGroup($id);
+        if ($group === null) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        if (!$this->authz->canManageGroup($group)) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $decodedData = json_decode($request->getContent());
         $groupData = new Group($decodedData);
 
-        $group = ConfigData::updateGroup(
+        ConfigData::updateGroup(
             $id,
             $groupData
         );
@@ -212,6 +227,10 @@ class GroupController extends Controller
      */
     public function store(Request $request)
     {
+        if (!$this->authz->canAccessServiceBody($request->get('serviceBodyId'))) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $decodedData = json_decode($request->getContent());
         $groupData = new Group($decodedData);
 
@@ -250,6 +269,14 @@ class GroupController extends Controller
      */
     public function destroy($id)
     {
+        $group = ConfigData::findGroup($id);
+        if ($group === null) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        if (!$this->authz->canManageGroup($group)) {
+            return response()->json(['message' => 'Not authorized'], 403);
+        }
+
         $response = ConfigData::deleteGroup($id);
         if ($response === 1) {
             return response()->json(['message' => sprintf('Group %s deleted successfully', $id)]);
