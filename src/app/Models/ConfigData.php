@@ -42,6 +42,29 @@ class ConfigData extends Model
         ]);
     }
 
+    /**
+     * The distinct auth tokens service bodies have configured for a Twilio account.
+     *
+     * @return list<string>
+     */
+    public static function getTwilioAuthTokens(string $accountSid): array
+    {
+        $rows = self::where('data_type', DataType::YAP_CONFIG_V2)
+            ->whereRaw('IFNULL(`status`, 0) <> ?', [Status::DELETED])
+            ->orderBy('id')
+            ->pluck('data');
+
+        $authTokens = [];
+        foreach ($rows as $data) {
+            $config = json_decode($data)[0] ?? null;
+            if (($config->twilio_account_sid ?? null) === $accountSid && !empty($config->twilio_auth_token)) {
+                $authTokens[] = $config->twilio_auth_token;
+            }
+        }
+
+        return array_values(array_unique($authTokens));
+    }
+
     public static function updateServiceBodyCallHandling(
         int $serviceBodyId,
         ServiceBodyCallHandling $volunteerDataArray
