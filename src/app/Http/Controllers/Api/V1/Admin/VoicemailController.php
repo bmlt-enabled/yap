@@ -115,16 +115,29 @@ class VoicemailController extends Controller
         }
 
         $credentials = app(RecordingCredentialsService::class);
-        $voicemails = array_map(function ($voicemail) use ($serviceBodyId, $credentials) {
+        $voicemails = $this->voicemailRepository->get($serviceBodyId);
+        // Voicemails stored before #1744 have no source.
+        $oldSource = $credentials->sourceOfOldVoicemail($serviceBodyId);
+        $oldMetas = array_filter(
+            array_column($voicemails, 'meta'),
+            fn ($meta) => is_string($meta) && !isset(json_decode($meta)->source)
+        );
+        $othersRecordings = $oldSource === RecordingCredentialsService::CONFIG && $oldMetas !== []
+            ? $this->voicemailRepository->storedFirstElsewhere($serviceBodyId, $oldMetas)
+            : [];
+        $voicemails = array_map(function ($voicemail) use ($oldSource, $othersRecordings) {
             // Twilio enforces HTTP Basic Auth on recordings, so the SPA plays
             // them through the signed /media proxy rather than the raw URL.
             $meta = is_string($voicemail['meta'] ?? null) ? json_decode($voicemail['meta']) : null;
-            $source = $meta->source ?? $credentials->sourceOfOldVoicemail($serviceBodyId);
+            $source = $meta->source
+                ?? (isset($othersRecordings[strtolower((string) $voicemail['meta'])])
+                    ? RecordingCredentialsService::NOBODY
+                    : $oldSource);
             $voicemail['recording_url'] = isset($meta->url) && is_string($meta->url)
                 ? MediaController::proxyUrl($meta->url, $source)
                 : null;
             return $voicemail;
-        }, $this->voicemailRepository->get($serviceBodyId));
+        }, $voicemails);
 
         return response()->json([
             'data' => $voicemails,

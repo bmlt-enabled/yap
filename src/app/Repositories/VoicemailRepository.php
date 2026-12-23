@@ -37,6 +37,34 @@ class VoicemailRepository
             ->toArray();
     }
 
+    /**
+     * Which of these voicemail metas another service body stored first, so the
+     * recording is theirs: nobody can file a recording before Twilio reports it
+     * to the service body it was left for. Returned as lowercase metas.
+     *
+     * One pass over the voicemail events with no join, because event_id and
+     * meta have no index and joins here have timed out on large tables (#1708).
+     *
+     * @param string[] $metas
+     * @return array<string, true>
+     */
+    public function storedFirstElsewhere(int $service_body_id, array $metas): array
+    {
+        $first = [];
+        foreach (array_chunk(array_unique($metas), self::CALLSID_CHUNK_SIZE) as $chunk) {
+            $events = RecordEvent::query()
+                ->where('event_id', EventId::VOICEMAIL)
+                ->whereIn('meta', $chunk)
+                ->orderBy('id')
+                ->get(['id', 'service_body_id', 'meta']);
+            foreach ($events as $event) {
+                $first[strtolower($event->meta)] ??= intval($event->service_body_id) !== $service_body_id;
+            }
+        }
+
+        return array_filter($first);
+    }
+
     public function delete($service_body_id, $call_sid): bool
     {
         $event = RecordEvent::query()

@@ -52,6 +52,10 @@ class RecordingCredentialsService extends Service
      * The source of a voicemail stored before sources were (#1744): the service
      * body's own token, or config.php, which every voicemail used until then.
      * Never a parent's token: nothing shows that it vouched for the recording.
+     *
+     * DEFERRED(#1747): this can differ from the token that did vouch for it.
+     * VoicemailRepository::storedFirstElsewhere() catches another's recording
+     * while its original voicemail is still stored.
      */
     public function sourceOfOldVoicemail(int $serviceBodyId): int
     {
@@ -63,7 +67,8 @@ class RecordingCredentialsService extends Service
      *
      * @param int|null $source null for a link sent before links named their
      *     source. Yap can't make those any more, so they may use the token of
-     *     any service body that has the account.
+     *     any service body that has the account. DEFERRED(#1747): nothing in
+     *     such a link shows which service body it was made for.
      * @return list<array{string, string}>
      */
     public function candidates(string $accountSid, ?int $source): array

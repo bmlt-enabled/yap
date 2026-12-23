@@ -57,10 +57,10 @@ function completeVoicemail(array $params, string $token)
     return $response;
 }
 
-/** The /media link the admin voicemail list gives a non-admin user of $serviceBodyId. */
+/** The /media link in the admin voicemail list of a service body. */
 function listedLink(int $serviceBodyId): string
 {
-    Sanctum::actingAs(User::factory()->create(['service_bodies' => (string) $serviceBodyId]));
+    Sanctum::actingAs(User::factory()->create(['service_bodies' => SOURCE_A . ',' . SOURCE_B]));
 
     return test()->getJson("/api/v1/voicemail?serviceBodyId={$serviceBodyId}")->assertOk()->json('data.0.recording_url');
 }
@@ -136,6 +136,22 @@ test('a voicemail stored without a source plays from the config.php account as b
 
     $this->get(listedLink(SOURCE_A))->assertOk();
 });
+
+test('a voicemail stored without a source cannot play a recording another service body stored first', function (bool $clears) {
+    sourceConfigAccount('ACbbb', 'token-b');
+    $meta = json_encode(['url' => SOURCE_RECORDING_B]);
+    RecordEvent::generate('CA1', EventId::VOICEMAIL, now(), SOURCE_B, $meta, null);
+    RecordEvent::generate('CA2', EventId::VOICEMAIL, now(), SOURCE_A, $meta, null);
+    if ($clears) {
+        sourceCredentials(SOURCE_A, 'ACaaa', 'token-a');
+        $this->get(listedLink(SOURCE_A))->assertStatus(502);
+        ConfigData::updateServiceBodyConfiguration(SOURCE_A, new Settings((object) ['title' => 'cleared']));
+    }
+
+    $this->get(listedLink(SOURCE_A))->assertStatus(502);
+    // The copy doesn't stop the service body it was left for.
+    $this->get(listedLink(SOURCE_B))->assertOk();
+})->with(['after clearing its credentials' => true, 'never had credentials' => false]);
 
 test('a service body with its own account cannot play the config.php account\'s recordings', function () {
     sourceConfigAccount('ACbbb', 'token-b');
