@@ -1,6 +1,6 @@
 # Release Notes
 
-### 4.5.5 (UNRELEASED)
+### 4.5.5 (December 23, 2026)
 * Security: requests can no longer set the Twilio credentials or the BMLT aggregator address. `twilio_account_sid`, `twilio_auth_token` and `tomato_url` are ignored in a URL or webhook, with or without `override_`. If a webhook URL uses them, set them in `config.php` or on the service body and use `override_service_body_id` instead. In `custom_query`, `{SETTING_...}` now only works for settings shown on the Settings page.
 * Security: admin users can only reach service bodies they have rights to. The reports, settings, call handling, volunteer, volunteer schedule, volunteer group and voicemail pages and endpoints now refuse any other service body. Groups shared with a service body can still be used by it. The call detail report no longer puts the requested service body ID into its SQL.
 * The map report downloads cover every service body in the report, not only the first.
