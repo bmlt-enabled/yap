@@ -29,7 +29,9 @@ class KernelTransport implements Transport
         // it so each request sees only its own call's session, as on a server.
         app('session.store')->flush();
 
-        $response = test()->call($method, $url, $params, $this->jars[$jar] ?? [], [], $server);
+        // Request::create() HTML-decodes the query string, which a real server
+        // doesn't. Escape it first so yap sees the exact URL that was signed.
+        $response = test()->call($method, htmlspecialchars($url), $params, $this->jars[$jar] ?? [], [], $server);
 
         foreach ($response->headers->getCookies() as $cookie) {
             $this->jars[$jar][$cookie->getName()] = $cookie->getValue();
