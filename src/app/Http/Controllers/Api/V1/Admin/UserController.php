@@ -8,6 +8,7 @@ use App\Services\AuthorizationService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * @OA\Tag(
@@ -99,6 +100,10 @@ class UserController extends Controller
      *         @OA\JsonContent(type="object")
      *     ),
      *     @OA\Response(
+     *         response=403,
+     *         description="Not authorized to give these permissions or service bodies"
+     *     ),
+     *     @OA\Response(
      *         response=404,
      *         description="Not authorized to manage users"
      *     )
@@ -107,6 +112,10 @@ class UserController extends Controller
     public function store(Request $request): JsonResponse
     {
         if ($this->authz->canManageUsers()) {
+            if (!$this->authz->canGrant($request->input('permissions'), $request->input('service_bodies'))) {
+                return $this->cannotGrant();
+            }
+
             User::saveUser(
                 $request->input('name'),
                 $request->input('username'),
@@ -149,6 +158,10 @@ class UserController extends Controller
      *         @OA\JsonContent(type="object")
      *     ),
      *     @OA\Response(
+     *         response=403,
+     *         description="Not authorized to give this access or set this password"
+     *     ),
+     *     @OA\Response(
      *         response=404,
      *         description="Not authorized to update user"
      *     )
@@ -180,6 +193,10 @@ class UserController extends Controller
      *         @OA\JsonContent(type="object")
      *     ),
      *     @OA\Response(
+     *         response=403,
+     *         description="Not authorized to give this access or set this password"
+     *     ),
+     *     @OA\Response(
      *         response=404,
      *         description="Not authorized to update user"
      *     )
@@ -187,13 +204,25 @@ class UserController extends Controller
      */
     public function update(Request $request, string $username): JsonResponse
     {
+        $target = User::where('username', $username)->first();
+
         if ($request->user()?->username === $username) {
             $user = User::editUserForSelf(
                 $request->input('name'),
                 $username,
                 $request->input('password', "") ?? ""
             );
-        } else if ($this->authz->canManageUsers()) {
+        } else if ($target !== null && $this->authz->canManageUser($target)) {
+            if (!$this->authz->canGrant($request->input('permissions'), $request->input('service_bodies'), $target)) {
+                return $this->cannotGrant();
+            }
+            if (strlen($request->input('password') ?? "") > 0 && !$this->authz->canSetPassword($target)) {
+                return response()->json(
+                    ['message' => 'You cannot set the password of a user with more access than you have'],
+                    403
+                );
+            }
+
             $user = User::editUserForAdmin(
                 $request->input('name'),
                 $username,
@@ -203,6 +232,14 @@ class UserController extends Controller
             );
         } else {
             return response()->json(['message' => 'Not found'], 404);
+        }
+
+        // A new password signs the user out everywhere but here.
+        if ($user->wasChanged('password')) {
+            $current = $request->user()->currentAccessToken();
+            $user->tokens()
+                ->when($current instanceof PersonalAccessToken, fn ($tokens) => $tokens->whereKeyNot($current->getKey()))
+                ->delete();
         }
 
         return response()->json(User::getUser($username));
@@ -235,7 +272,8 @@ class UserController extends Controller
      */
     public function destroy(Request $request, string $username): JsonResponse
     {
-        if ($this->authz->canManageUsers()) {
+        $target = User::where('username', $username)->first();
+        if ($target !== null && $this->authz->canManageUser($target)) {
             $response = User::deleteUser($username);
             if ($response === 1) {
                 return response()->json(['message' => sprintf('User %s deleted successfully', $username)]);
@@ -243,5 +281,13 @@ class UserController extends Controller
         }
 
         return response()->json(['message' => 'Not found'], 404);
+    }
+
+    private function cannotGrant(): JsonResponse
+    {
+        return response()->json(
+            ['message' => 'You can only give permissions and service bodies that you have'],
+            403
+        );
     }
 }
