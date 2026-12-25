@@ -43,6 +43,7 @@ Includes all applicable fixes from 4.5.1–4.5.4.
 * **Upgrade advisor Twilio compliance checks.** `/api/v1/upgrade` and **System Health** now validate Twilio account type, US voice geo permissions, Trust Hub, A2P SMS brand registration, and toll-free verification. [#1615]
 * **Operator docs and admin UI use upgrade advisor instead of CLI.** Preflight checks appear on **Dashboard** and **System Health**; `yap:preflight` remains documented for developers in `CONTRIBUTE.md`. [#1617]
 * **Logging out now ends the BMLT root server session.** Root server URLs are normalized so a missing trailing slash no longer 404s the logout request. [#1659]
+* **Updated third-party libraries.** Security fixes for Laravel, Symfony, Guzzle, CommonMark, PHPMailer (6 → 7) and the admin UI's JavaScript packages.
 * **The release zip no longer ships development packages.** `vendor/` holds only Yap's runtime dependencies. [#1702]
 * Volunteer shifts display are now sorted by day. [#1338]
 * Custom Extensions are now included in call detail reports. [#1433]

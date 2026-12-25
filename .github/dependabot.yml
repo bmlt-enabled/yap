@@ -1,0 +1,31 @@
+# Security updates only. Renovate handles routine version updates, so
+# open-pull-requests-limit: 0 turns Dependabot's version updates off.
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /src
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      composer-security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /src
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /src/docs
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-docs-security:
+        applies-to: security-updates
+        patterns: ["*"]
