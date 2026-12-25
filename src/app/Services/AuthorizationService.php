@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Constants\AdminInterfaceRights;
 use App\Models\ConfigData;
 use App\Models\RecordEvent;
+use App\Models\User;
 
 /**
  * Admin API permission checks.
@@ -97,6 +98,55 @@ class AuthorizationService
 
         return (bool) $user->is_admin
             || (intval($user->permissions) & AdminInterfaceRights::MANAGE_USERS) !== 0;
+    }
+
+    /**
+     * Whether the user may edit or delete another user. Only a top level admin
+     * may do that to a top level admin.
+     */
+    public function canManageUser(User $target): bool
+    {
+        return $this->isTopLevelAdmin() || ($this->canManageUsers() && !$target->is_admin);
+    }
+
+    /**
+     * Whether the user may give these permissions and service bodies to a
+     * user: only ones they have, or that $target already has.
+     */
+    public function canGrant(array $permissions, array $serviceBodyIds, ?User $target = null): bool
+    {
+        if ($this->isTopLevelAdmin()) {
+            return true;
+        }
+
+        $allowed = intval(auth()->user()?->permissions) | intval($target?->permissions);
+        $requested = array_sum($permissions);
+        if (!is_int($requested) || ($requested & ~$allowed) !== 0) {
+            return false;
+        }
+
+        $current = $target?->serviceBodyIds() ?? [];
+        foreach ($serviceBodyIds as $serviceBodyId) {
+            // Anything else, such as true, could loosely equal an id they have.
+            if (!is_int($serviceBodyId) && !(is_string($serviceBodyId) && ctype_digit($serviceBodyId))) {
+                return false;
+            }
+            if (!in_array($serviceBodyId, $current) && !$this->canAccessServiceBody($serviceBodyId)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the user may set another user's password. That lets them log in
+     * as that user, so they need everything that user has.
+     */
+    public function canSetPassword(User $target): bool
+    {
+        return $this->canManageUser($target)
+            && $this->canGrant([intval($target->permissions)], $target->serviceBodyIds());
     }
 
     public function isTopLevelAdmin(): bool

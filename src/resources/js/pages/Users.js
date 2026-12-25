@@ -170,15 +170,17 @@ function Users() {
                                 <TableRow key={user.username}>
                                     <TableCell>
                                         <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
-                                            <IconButton
-                                                size="small"
-                                                color="warning"
-                                                onClick={() => handleEditUser(user)}
-                                                title="Edit"
-                                            >
-                                                <EditIcon fontSize="small" />
-                                            </IconButton>
-                                            {user.username !== currentUsername && (
+                                            {(isAdmin || !user.is_admin) && (
+                                                <IconButton
+                                                    size="small"
+                                                    color="warning"
+                                                    onClick={() => handleEditUser(user)}
+                                                    title="Edit"
+                                                >
+                                                    <EditIcon fontSize="small" />
+                                                </IconButton>
+                                            )}
+                                            {(isAdmin || !user.is_admin) && user.username !== currentUsername && (
                                                 <IconButton
                                                     size="small"
                                                     color="error"

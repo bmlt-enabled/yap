@@ -106,6 +106,12 @@ class User extends Authenticatable
         return $user;
     }
 
+    /** @return string[] */
+    public function serviceBodyIds(): array
+    {
+        return array_values(array_filter(explode(",", (string) $this->service_bodies), 'strlen'));
+    }
+
     public static function saveUser(
         string $name,
         string $username,
