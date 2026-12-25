@@ -190,6 +190,21 @@ test('sms-meeting-search: results by zip and city, and "talk <zip>" texts only t
         ->toContain('the phone-only volunteer was not texted');
 });
 
+test('sms-meeting-search: no answer to "talk <zip>" points at the service body setting', function () {
+    fakeStaging();
+    // yap stays silent when another service body covers the zip.
+    $this->world->onSms(function (string $from, string $to, string $body) {
+        if ($to === R_HELPLINE && !str_starts_with($body, 'talk ')) {
+            $this->world->text(R_HELPLINE, $from, 'Geneva Group Tuesday 7:00 PM 123 Main St, Geneva, NY');
+        }
+    });
+
+    expect(runRehearsal(['scenarios' => ['sms-meeting-search'], '--no-retry' => true]))->toBe(1);
+
+    expect(rehearsalReport())->toContain('The texter got: nothing.')
+        ->toContain('check that REHEARSAL_SERVICE_BODY_ID (1053) is the one the root server says covers 14456');
+});
+
 test('sms-meeting-search: a phone-only volunteer texted a "talk" request fails the row', function () {
     fakeStaging();
     fakeSmsGateway($this->world, [R_VOLUNTEER_WOMAN, R_VOLUNTEER_MAN]);
@@ -263,7 +278,7 @@ test('helpline-volunteer: the volunteer answers, presses 1, and both sides hear 
     expect(runRehearsal(['scenarios' => ['helpline-volunteer']]))->toBe(0);
 
     expect(helplineVoiceUrl($world))->toBe('https://original.example/' . R_HELPLINE . '/voice');
-    Http::assertSent(fn ($request) => str_starts_with($request->url(), R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1006')
+    Http::assertSent(fn ($request) => str_starts_with($request->url(), R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1053')
         && $request[0]['volunteer_phone_number'] === R_VOLUNTEER_MAN);
     expect(rehearsalReport())->toContain('connected: the volunteer heard the caller say "pineapple"')
         ->toContain('caller hung up → yap ended the volunteer leg');
@@ -381,9 +396,9 @@ test('admin-logins: the service-body admin is restricted, and deleted afterwards
     fakeStaging([
         R_ADMIN_URL . '/api/v1/users/yap-rehearsal-sb-admin' => Http::response(['message' => 'deleted']),
         R_ADMIN_URL . '/api/v1/users' => Http::response(['username' => 'yap-rehearsal-sb-admin']),
-        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies/user' => Http::response([['id' => '1006', 'name' => 'Brooklyn']]),
-        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies' => Http::response([['id' => '1006'], ['id' => '1008'], ['id' => '1']]),
-        R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1006' => Http::response([]),
+        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies/user' => Http::response([['id' => '1053', 'name' => 'Finger Lakes']]),
+        R_ADMIN_URL . '/api/v1/rootServer/serviceBodies' => Http::response([['id' => '1053'], ['id' => '1008'], ['id' => '1']]),
+        R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1053' => Http::response([]),
         R_ADMIN_URL . '/api/v1/volunteers?serviceBodyId=1008' => Http::response(['message' => 'Not authorized'], 403),
         R_ADMIN_URL . '/api/v1/webhookFailures' => Http::response(['error' => 'Unauthorized'], 403),
     ]);
@@ -391,11 +406,11 @@ test('admin-logins: the service-body admin is restricted, and deleted afterwards
     // Without BMLT credentials the BMLT login is unchecked: the row is
     // incomplete, not a pass, and so is the run.
     expect(runRehearsal(['scenarios' => ['admin-logins'], '--no-retry' => true]))->toBe(1);
-    expect(rehearsalReport())->toContain('service-body admin sees 1 of 3 service bodies, including 1006')
+    expect(rehearsalReport())->toContain('service-body admin sees 1 of 3 service bodies, including 1053')
         ->toContain('- ⚠️ not checked: BMLT login (set REHEARSAL_BMLT_USERNAME and REHEARSAL_BMLT_PASSWORD)')
         ->toContain("| Admin: BMLT login, local login, a service-body admin's restricted view | ⚠️ incomplete |");
     Http::assertSent(fn ($request) => $request->method() === 'POST' && $request->url() === R_ADMIN_URL . '/api/v1/users'
-        && $request['service_bodies'] === ['1006']);
+        && $request['service_bodies'] === ['1053']);
     Http::assertSent(fn ($request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/api/v1/users/yap-rehearsal-sb-admin'));
 
     // yap allows 5 logins a minute: the admin's token from the start of the
@@ -924,7 +939,7 @@ test('admin-voicemail: the voicemail is listed, plays through /media, and delete
     ]);
 
     expect(rehearseScenario('admin-voicemail'))->toContain('### `admin-voicemail` — ✅ pass')
-        ->toContain('voicemail CA0000000000000000000000000000vm1 from [caller] listed for service body 1006')
+        ->toContain('voicemail CA0000000000000000000000000000vm1 from [caller] listed for service body 1053')
         ->toContain('Play: the recording streams through /media (mp3,')
         ->toContain('Delete: Voicemail deleted; no longer listed');
     Http::assertSent(fn ($request) => $request->method() === 'DELETE'

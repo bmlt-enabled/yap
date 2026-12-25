@@ -52,7 +52,8 @@ class RehearsalConfig
         public string $secondCaller = '',
         /** A number the Twilio account may not call, for refused-volunteer. Not ours: never looked up or repointed. */
         public string $blockedNumber = '',
-        public int $serviceBodyId = 1006,
+        /** Finger Lakes: must be the one the root server says covers the zip, which "talk <zip>" routes to. */
+        public int $serviceBodyId = 1053,
         public string $zip = '14456',
         public string $city = 'Geneva',
         public string $provinceAbbreviation = 'NY',
@@ -135,7 +136,7 @@ class RehearsalConfig
                 fn (string $n) => self::normalize($n) ?: trim($n),
                 explode(',', $env('REHEARSAL_PROTECTED_NUMBERS')),
             ), fn (string $n) => $n !== '')),
-            serviceBodyId: (int) $env('REHEARSAL_SERVICE_BODY_ID', '1006'),
+            serviceBodyId: (int) $env('REHEARSAL_SERVICE_BODY_ID', '1053'),
             zip: $env('REHEARSAL_ZIP', '14456'),
             city: $city,
             provinceAbbreviation: $provinceAbbreviation,
