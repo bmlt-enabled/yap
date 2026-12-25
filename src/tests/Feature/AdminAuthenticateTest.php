@@ -126,6 +126,8 @@ test('get service body call handling (legacy)', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
     $_SESSION['auth_is_admin'] = true;
     $_SESSION['username'] = "admin";
+    User::saveUser('Admin', 'admin', 'admin-pass', [0], []);
+    AuthenticationService::rememberPassword(User::where('username', 'admin')->value('password'));
 
     $serviceBodyCallHandling = new ServiceBodyCallHandling();
     $serviceBodyCallHandling->volunteer_routing_enabled = true;

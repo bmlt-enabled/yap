@@ -34,7 +34,7 @@
                 <button type="button"
                         class="btn btn-warning"
                         id="profile-button"
-                        onclick="editUser('<?php echo $_SESSION['username']?>','<?php echo $_SESSION['auth_user_name_string']?>', '', '', 'profile') ">Profile</button>
+                        onclick="editUser({{ \Illuminate\Support\Js::from((string) $_SESSION['username']) }}, {{ \Illuminate\Support\Js::from((string) $_SESSION['auth_user_name_string']) }}, '', '', 'profile')">Profile</button>
                 <?php } ?>
                 <button type="button"
                         class="btn btn-danger"

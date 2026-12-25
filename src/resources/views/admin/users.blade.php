@@ -30,14 +30,16 @@ if (!$canManageUsers) {
                 foreach ($users as $user) {?>
                 <tr>
                     <td>
-                        <button class="btn btn-sm btn-warning" onclick="editUser('<?php echo $user->username?>', '<?php echo $user->name?>', '<?php echo $user->permissions?>', '<?php echo $user->service_bodies?>', 'edit')">Edit</button>
+                        <?php if ($isTopLevelAdmin || !$user->is_admin) { ?>
+                        <button class="btn btn-sm btn-warning" onclick="editUser({{ \Illuminate\Support\Js::from((string) $user->username) }}, {{ \Illuminate\Support\Js::from((string) $user->name) }}, {{ \Illuminate\Support\Js::from((string) $user->permissions) }}, {{ \Illuminate\Support\Js::from((string) $user->service_bodies) }}, 'edit')">Edit</button>
                             <?php if ($user->username !== $_SESSION['username']) { ?>
-                        <button class="btn btn-sm btn-danger" onclick="deleteUserHandling('<?php echo $user->username ?>')">Delete</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteUserHandling({{ \Illuminate\Support\Js::from((string) $user->username) }})">Delete</button>
                             <?php } ?>
+                        <?php } ?>
                     </td>
-                    <td><?php echo $user->username?></td>
-                    <td><?php echo $user->name ?></td>
-                    <td><?php echo $user->service_bodies ?></td>
+                    <td>{{ $user->username }}</td>
+                    <td>{{ $user->name }}</td>
+                    <td>{{ $user->service_bodies }}</td>
                     <td><?php echo $user->permissions ?></td>
                         <?php if (boolval($_SESSION['auth_is_admin'])) { ?>
                     <td><input type="checkbox" <?php echo boolval($user->is_admin) ? "checked" : "" ?> disabled="true"></td>

@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\AuthenticationService;
+use App\Models\User;
 use App\Constants\AuthMechanism;
 use App\Constants\EventId;
 use App\Constants\EventStatusId;
@@ -342,6 +344,8 @@ function voicemailPageAdmin(): void
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
     $_SESSION['auth_is_admin'] = true;
     $_SESSION['username'] = 'admin';
+    User::saveUser('Admin', 'admin', 'admin-pass', [0], []);
+    AuthenticationService::rememberPassword(User::where('username', 'admin')->value('password'));
     app()->instance(\App\Services\RootServerService::class, (new \Tests\RootServerMocks())->getService());
 }
 
