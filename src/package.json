@@ -39,7 +39,7 @@
         "leaflet": "^1.9.3",
         "leaflet-fullscreen": "^1.0.2",
         "libphonenumber-js": "^1.10.53",
-        "moment": "^2.29.4",
+        "moment": "^2.31.0",
         "plotly.js-dist": "^3.0.0",
         "react-router-dom": "^7.0.0",
         "react-tabulator": "^0.21.0",
