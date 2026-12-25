@@ -29,6 +29,7 @@ set -euo pipefail
 
 TARGET="${1:?usage: smoke-package.sh <package.zip | extracted-package-dir>}"
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/yap-smoke.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -231,5 +232,8 @@ echo "schema created: " . count($tables) . " tables, " . count($ran) . " migrati
 else
     echo "== skipped: first request on an empty database (SMOKE_DB_HOST is not set)"
 fi
+
+echo "== web server rules"
+"$SCRIPT_DIR/check-web-root.sh" "$PACKAGE_DIR"
 
 echo "Package smoke test passed"
