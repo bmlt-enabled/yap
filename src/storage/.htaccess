@@ -1,0 +1,3 @@
+# Logs, sessions and caches: never served. The rules in yap's main .htaccess say
+# the same; this one still applies if an operator keeps their own copy of that.
+Require all denied

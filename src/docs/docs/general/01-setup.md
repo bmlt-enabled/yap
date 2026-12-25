@@ -36,3 +36,18 @@ static $mysql_database = "";
 9. You can test whether or not you are properly configured by going to https://example.com/upgrade-advisor.php.  This will also run MySQL scripts to initialize/update your database.
 
 10. Make a call to your number and try it out.  If there is a problem the debugger in the Twilio console will let you know why.  Most likely you did not setup your config.php file correctly.
+
+## Web server rules
+
+Yap ships with an `.htaccess` file that sets up Apache: which requests go to Yap, and which files are served directly. Apache only reads it when `AllowOverride All` is set for Yap's folder.
+
+Replace `.htaccess` each time you upgrade. If you keep your own copy, bring over any new rules.
+
+nginx doesn't read `.htaccess`. If you use it, add these rules before your PHP `location`, and add Yap's folder after each `^/` if it isn't at the top of the site:
+
+```nginx
+location ~* ^/(app|bootstrap|config|database|lang|resources|routes|scripts|storage|vendor)(/|$) { return 403; }
+location ~* ^/(config[^/]*|artisan|server\.php|composer\.(json|lock))$ { return 403; }
+location ~ /\.(?!well-known(/|$)) { return 403; }
+location ~* (\.(log|sql|bak|old|orig|save|swp)|\.sql\.(gz|bz2|xz|zip)|error_log|~)$ { return 403; }
+```
