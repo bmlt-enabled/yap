@@ -10,6 +10,12 @@ class User extends Model
     public $timestamps = false;
     protected $fillable = ["name", "username", "password", "permissions", "is_admin", "created_on", "service_bodies"];
 
+    /** @return string[] */
+    public function serviceBodyIds(): array
+    {
+        return array_values(array_filter(explode(",", (string) $this->service_bodies), 'strlen'));
+    }
+
     public static function saveUser(
         string $name,
         string $username,

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Constants\AuthMechanism;
+use App\Models\User;
 use App\Repositories\AuthenticationRepository;
 use Illuminate\Support\Facades\App;
 
@@ -26,6 +27,7 @@ class AuthenticationService extends Service
         if (count($auth_v2_result) == 1) {
             $_SESSION['username'] = $username;
             $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+            self::rememberPassword($auth_v2_result[0]->password);
             $_SESSION['auth_user_name_string'] = $auth_v2_result[0]->name;
             $_SESSION['auth_is_admin'] = $auth_v2_result[0]->is_admin;
             $_SESSION['auth_permissions'] = $auth_v2_result[0]->permissions;
@@ -57,11 +59,32 @@ class AuthenticationService extends Service
             if ($_SESSION['auth_mechanism'] == AuthMechanism::V1) {
                 $verified = $this->authenticationRepository->verifyV1();
             } else {
-                $verified = true;
+                $verified = $this->passwordUnchanged();
             }
         }
 
         return $verified;
+    }
+
+    /**
+     * Tie this session to the password it logged in with, so changing the
+     * password ends the user's other sessions.
+     */
+    public static function rememberPassword(string $storedPassword): void
+    {
+        $_SESSION['auth_password_check'] = hash('sha256', $storedPassword);
+    }
+
+    private function passwordUnchanged(): bool
+    {
+        // A session from before this check was added has to sign in again.
+        if (!isset($_SESSION['auth_password_check'])) {
+            return !isset($_SESSION['username']);
+        }
+
+        $storedPassword = User::where('username', $_SESSION['username'])->value('password');
+        return $storedPassword !== null
+            && hash_equals($_SESSION['auth_password_check'], hash('sha256', $storedPassword));
     }
 
     public function logout(): void

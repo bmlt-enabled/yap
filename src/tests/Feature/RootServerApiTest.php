@@ -18,6 +18,7 @@ beforeEach(function () {
 
 test('get service bodies', function () {
     $_SESSION['auth_mechanism'] = AuthMechanism::V2;
+    $_SESSION['auth_is_admin'] = true;
     app()->instance(RootServerService::class, $this->rootServerMocks->getService());
     $response = $this->call('GET', '/api/v1/rootServer/servicebodies');
     $response

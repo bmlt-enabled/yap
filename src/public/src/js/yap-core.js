@@ -708,6 +708,9 @@ function usersApi(data, action, callback)
         data: JSON.stringify(data),
         dataType: "json",
         contentType: "application/json",
+        error: function (xhr) {
+            alert((xhr.responseJSON && xhr.responseJSON.message) || "Could not save user");
+        },
         complete: callback,
         timeout: 60000
     });

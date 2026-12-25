@@ -2,6 +2,7 @@
 
 use App\Constants\AuthMechanism;
 use App\Models\User;
+use App\Services\AuthenticationService;
 use Illuminate\Testing\Assert;
 
 beforeAll(function () {
@@ -142,6 +143,7 @@ test('edit user name by self, non admin', function () {
 
     $_SESSION['auth_is_admin'] = false;
     $_SESSION['username'] = $username;
+    AuthenticationService::rememberPassword(User::where('username', $username)->value('password'));
 
     $response = $this->call('PUT', sprintf('/api/v1/users/%s', $username), [
         'name'=>'test2',
