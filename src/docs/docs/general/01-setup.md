@@ -48,3 +48,18 @@ Yap stores most settings in `config.php`, but several Laravel `.env` values affe
 - `SESSION_BLOCK_STORE` — cache store that holds the locks keeping one call's webhooks from saving over each other, and the claims that keep two callers from ringing the same volunteer at once. Leave it unset on a single web server. With several web servers, sessions and these locks must both be shared, for example `SESSION_DRIVER=redis` and `SESSION_BLOCK_STORE=redis`.
 - `SANCTUM_STATEFUL_DOMAINS` — hosts that receive session cookies for SPA authentication.
 - `TWILIO_DISABLE_SIGNATURE_VALIDATION` — bypass validation outside production only; never on a live helpline.
+
+## Web server rules
+
+Yap ships with an `.htaccess` file that sets up Apache: which requests go to Yap, and which files are served directly. Apache only reads it when `AllowOverride All` is set for Yap's folder.
+
+Replace `.htaccess` each time you upgrade. If you keep your own copy, bring over any new rules.
+
+nginx doesn't read `.htaccess`. If you use it, add these rules before your PHP `location`, and add Yap's folder after each `^/` if it isn't at the top of the site:
+
+```nginx
+location ~* ^/(app|bootstrap|config|database|lang|resources|routes|scripts|storage|vendor)(/|$) { return 403; }
+location ~* ^/(config[^/]*|artisan|server\.php|composer\.(json|lock))$ { return 403; }
+location ~ /\.(?!well-known(/|$)) { return 403; }
+location ~* (\.(log|sql|bak|old|orig|save|swp)|\.sql\.(gz|bz2|xz|zip)|error_log|~)$ { return 403; }
+```
