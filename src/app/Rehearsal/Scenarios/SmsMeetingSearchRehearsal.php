@@ -71,6 +71,8 @@ class SmsMeetingSearchRehearsal extends BaseRehearsalScenario
             $this->volunteer($rehearsal, 'volunteerMale', type: VolunteerType::PHONE),
         ]);
 
+        // yap answers nothing when another service body covers the location.
+        $hint = " yap texts the SMS volunteers of the service body that covers the location; check that REHEARSAL_SERVICE_BODY_ID ({$config->serviceBodyId}) is the one the root server says covers {$config->zip}.";
         $body = self::KEYWORD . ' ' . $config->zip;
         $since = Rehearsal::now();
         $outcome->evidence("texted \"{$body}\"", $rehearsal->telephony->sendSms($config->caller, $config->helpline, $body));
@@ -87,14 +89,14 @@ class SmsMeetingSearchRehearsal extends BaseRehearsalScenario
             );
         } catch (RehearsalFailed $e) {
             $got = array_map(fn (MessageInfo $m) => $m->body, $rehearsal->telephony->messages($config->helpline, $config->caller, $since));
-            throw new RehearsalFailed($e->getMessage() . ' The texter got: ' . ($got === [] ? 'nothing' : implode(' / ', $got)));
+            throw new RehearsalFailed($e->getMessage() . ' The texter got: ' . ($got === [] ? 'nothing' : implode(' / ', $got)) . '.' . $hint);
         }
         $outcome->check("\"{$body}\" → texter told the request was received");
 
         try {
             $notified = $this->waitForTexts($rehearsal, $config->helpline, $config->volunteerFemale, $since, 'the SMS volunteer notification');
         } catch (RehearsalFailed $e) {
-            throw new RehearsalFailed($e->getMessage() . " yap texts the SMS volunteers of the service body that covers the location; check that REHEARSAL_SERVICE_BODY_ID ({$config->serviceBodyId}) is the one the root server says covers {$config->zip}.");
+            throw new RehearsalFailed($e->getMessage() . $hint);
         }
         $notice = $notified[0]->body;
         if (stripos($notice, 'requesting sms help from') === false || !str_contains(preg_replace('/\D/', '', $notice), preg_replace('/\D/', '', $config->caller))) {

@@ -138,7 +138,7 @@ describe('RehearsalConfig', function () {
             ->and($config->robotUrl)->toBe('https://x.ngrok.test/__rehearsal/index.php')
             ->and($config->helpline)->toBe('+15550000009')
             ->and($config->protectedNumbers)->toBe(['+15550000100', '+15550000101'])
-            ->and($config->serviceBodyId)->toBe(1006);
+            ->and($config->serviceBodyId)->toBe(1053);
     });
 
     test('geocodes with Google Maps unless BMLT Geo is chosen, which needs its own key and no Google key', function () {
