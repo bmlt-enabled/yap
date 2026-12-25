@@ -5,6 +5,13 @@
 
     RewriteEngine On
 
+    # Yap's folder is the web root, so refuse its code, settings, logs and
+    # backups. Files an operator adds, such as a recorded greeting, still work.
+    RewriteRule ^(app|bootstrap|config|database|lang|resources|routes|scripts|storage|vendor)(/|$) - [F,NC]
+    RewriteRule ^(config[^/]*|artisan|server\.php|composer\.(json|lock))$ - [F,NC]
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F]
+    RewriteRule (\.(log|sql|bak|old|orig|save|swp)|\.sql\.(gz|bz2|xz|zip)|error_log|~)$ - [F,NC]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

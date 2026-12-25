@@ -19,6 +19,7 @@ set -euo pipefail
 
 TARGET="${1:?usage: smoke-package.sh <package.zip | extracted-package-dir>}"
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/yap-smoke.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -142,5 +143,8 @@ static $bmlt_username = "smoke-test";
 static $bmlt_password = "smoke-test";
 PHP
 http_probe "configured, routed to /ping" "PONG"
+
+echo "== web server rules"
+"$SCRIPT_DIR/check-web-root.sh" "$PACKAGE_DIR"
 
 echo "Package smoke test passed"
