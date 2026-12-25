@@ -47,11 +47,15 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
                 setUsername(userData.username || '');
                 setName(userData.name || '');
                 setPassword('');
-                // Parse permissions and service bodies - handle both string and array formats
+                // Parse permissions and service bodies - handle array, string and number formats
                 if (Array.isArray(userData.permissions)) {
                     setPermissions(userData.permissions);
                 } else if (typeof userData.permissions === 'string') {
                     setPermissions(userData.permissions.split(',').map(p => p.trim()).filter(Boolean));
+                } else if (typeof userData.permissions === 'number') {
+                    // The API sends a sum of flags: one entry per flag that is set.
+                    setPermissions([...userData.permissions.toString(2)].reverse()
+                        .flatMap((bit, i) => bit === '1' ? [String(2 ** i)] : []));
                 } else {
                     setPermissions([]);
                 }

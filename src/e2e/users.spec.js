@@ -19,6 +19,8 @@ async function saveUserDialog(page) {
   const body = await response.text();
   expect(response.ok(), `User save failed (${response.status()}): ${body}`).toBeTruthy();
   await expect(dialog).not.toBeVisible({ timeout: 15000 });
+  // The saved user, as the server now has it.
+  return JSON.parse(body)[0];
 }
 
 test.describe('Users Management', () => {
@@ -78,6 +80,46 @@ test.describe('Users Management', () => {
     await page.getByLabel('Display Name').fill('Updated Name');
     await saveUserDialog(page);
     await expect(page.getByRole('cell', { name: 'Updated Name' })).toBeVisible();
+  });
+
+  test('editing a user keeps the Manage Users permission until it is removed', async ({ adminPage: page }) => {
+    const username = `manager_${Date.now()}`;
+    const dialog = page.getByRole('dialog');
+    const permissionChip = dialog.getByText('Manage Users', { exact: true });
+    const openUser = async () => {
+      await page.getByRole('row').filter({ hasText: username }).getByRole('button', { name: /edit/i }).click();
+      await waitForUserDialogReady(page);
+    };
+    const toggleManageUsers = async () => {
+      await dialog.getByRole('combobox').first().click();
+      await page.getByRole('option', { name: 'Manage Users' }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+    };
+
+    await page.getByRole('link', { name: 'Users' }).click();
+    await page.waitForURL('**/users');
+    await page.getByRole('button', { name: /add user/i }).click();
+    await waitForUserDialogReady(page);
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Display Name').fill('Helpline Manager');
+    await page.getByLabel('Password').fill('testpass123');
+    await toggleManageUsers();
+    expect((await saveUserDialog(page)).permissions).toBe(1);
+
+    // Changing only the name leaves the permission alone.
+    await openUser();
+    await page.getByLabel('Display Name').fill('Renamed Manager');
+    expect((await saveUserDialog(page)).permissions).toBe(1);
+
+    // The dialog shows the permission, and it can still be taken away.
+    await openUser();
+    await expect(permissionChip).toBeVisible();
+    await toggleManageUsers();
+    expect((await saveUserDialog(page)).permissions).toBe(0);
+
+    await openUser();
+    await expect(permissionChip).toHaveCount(0);
   });
 
   test('can delete a user', async ({ adminPage: page }) => {
