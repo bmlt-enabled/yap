@@ -35,6 +35,8 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
     const [permissions, setPermissions] = useState([]);
     const [serviceBodies, setServiceBodies] = useState([]);
     const [availableServiceBodies, setAvailableServiceBodies] = useState([]);
+    const [ownServiceBodyIds, setOwnServiceBodyIds] = useState([]);
+    const [originalServiceBodyIds, setOriginalServiceBodyIds] = useState([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
 
@@ -54,19 +56,21 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
                     setPermissions([]);
                 }
 
+                let currentServiceBodies = [];
                 if (Array.isArray(userData.service_bodies)) {
-                    setServiceBodies(userData.service_bodies.map(s => typeof s === 'number' ? s : parseInt(s)));
+                    currentServiceBodies = userData.service_bodies.map(s => typeof s === 'number' ? s : parseInt(s));
                 } else if (typeof userData.service_bodies === 'string') {
-                    setServiceBodies(userData.service_bodies.split(',').map(s => parseInt(s.trim())).filter(Boolean));
-                } else {
-                    setServiceBodies([]);
+                    currentServiceBodies = userData.service_bodies.split(',').map(s => parseInt(s.trim())).filter(Boolean);
                 }
+                setServiceBodies(currentServiceBodies);
+                setOriginalServiceBodyIds(currentServiceBodies);
             } else {
                 setUsername('');
                 setName('');
                 setPassword('');
                 setPermissions([]);
                 setServiceBodies([]);
+                setOriginalServiceBodyIds([]);
             }
         }
     }, [open, editMode, userData]);
@@ -74,9 +78,13 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
     const loadServiceBodies = async () => {
         setLoading(true);
         try {
-            // Use the main service bodies endpoint to get ALL service bodies
-            const response = await apiClient.get(`/api/v1/rootServer/serviceBodies`);
-            setAvailableServiceBodies(response.data || []);
+            // All service bodies, for their names, and the ones this user may give.
+            const [all, own] = await Promise.all([
+                apiClient.get(`/api/v1/rootServer/serviceBodies`),
+                apiClient.get(`/api/v1/rootServer/serviceBodies/user`)
+            ]);
+            setAvailableServiceBodies(all.data || []);
+            setOwnServiceBodyIds((own.data || []).map((sb) => parseInt(sb.id)));
         } catch (error) {
             console.error('Error loading service bodies:', error);
             showSnackbar('Error loading service bodies', 'error');
@@ -126,7 +134,7 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
             onClose(true);
         } catch (error) {
             console.error('Error saving user:', error);
-            showSnackbar('Could not save user', 'error');
+            showSnackbar(error.response?.data?.message || 'Could not save user', 'error');
         } finally {
             setSaving(false);
         }
@@ -219,7 +227,11 @@ export default function UserEditDialog({ open, onClose, editMode, userData, show
                                 MenuProps={MenuProps}
                             >
                                 {availableServiceBodies.map((sb) => (
-                                    <MenuItem key={sb.id} value={parseInt(sb.id)}>
+                                    <MenuItem
+                                        key={sb.id}
+                                        value={parseInt(sb.id)}
+                                        disabled={!ownServiceBodyIds.includes(parseInt(sb.id)) && !originalServiceBodyIds.includes(parseInt(sb.id))}
+                                    >
                                         {sb.name} ({sb.id}) / {sb.parent_name} ({sb.parent_id})
                                     </MenuItem>
                                 ))}
