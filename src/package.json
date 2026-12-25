@@ -41,7 +41,7 @@
         "libphonenumber-js": "^1.10.53",
         "moment": "^2.29.4",
         "plotly.js-dist": "^3.0.0",
-        "react-router-dom": "^7.0.0",
+        "react-router-dom": "^7.18.8",
         "react-tabulator": "^0.21.0",
         "tabulator-tables": "^6.3",
         "xlsx": "^0.18.5"
