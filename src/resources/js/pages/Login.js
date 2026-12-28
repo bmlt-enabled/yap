@@ -11,6 +11,23 @@ import LanguageIcon from '@mui/icons-material/Language';
 import apiClient from "../services/api";
 import AVAILABLE_LANGUAGES from '../constants/languages';
 
+const SESSION_REJECTED_MESSAGE = 'Your username and password were accepted, but the server did not recognize your new session, so you are not signed in. '
+    + 'This is usually a server configuration problem: the web server may not be passing the Authorization header to Yap, '
+    + 'or the .htaccess file may be missing or out of date. Ask your server administrator to check.';
+
+// Whether the server refuses the token it just issued, for example because the
+// web server drops the Authorization header. Layout would send the user back
+// here without saying why (#1780). Like Layout, any other failure is not taken
+// as a refusal.
+const isNewSessionRejected = async () => {
+    try {
+        await apiClient.get('/api/v1/user');
+        return false;
+    } catch (error) {
+        return [401, 419].includes(error.response?.status);
+    }
+};
+
 export default function LoginPage() {
     const { setSession } = useSession();
     const { refreshLocalizations, getWord } = useLocalization();
@@ -70,6 +87,12 @@ export default function LoginPage() {
         try {
             const loginSession = await handleLogin(formData.get('email'), formData.get('password'))
             if (loginSession) {
+                if (await isNewSessionRejected()) {
+                    localStorage.removeItem('session');
+                    const message = getWord('login_session_rejected');
+                    // getWord returns the key when localizations didn't load
+                    return { error: message === 'login_session_rejected' ? SESSION_REJECTED_MESSAGE : message };
+                }
                 setSession(loginSession);
                 // Refresh localizations to load the selected language
                 await refreshLocalizations();
