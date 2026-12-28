@@ -45,7 +45,7 @@ The Upgrade Advisor validates your environment and database over HTTP. It lists 
 | **MySQL version** | FAIL | Below MySQL 8.0 or MariaDB 10.3 (Laravel 12 requirement). |
 | **Duplicate usernames** | FAIL | Two or more `users` rows share a username. Resolve duplicates — usernames are the stable key for local admin accounts. |
 | **Empty usernames** | FAIL | One or more `users` rows have NULL or empty `username`. |
-| **Users table schema** | FAIL | `users.id` lacks a primary key, or `users.username` lacks a unique index. |
+| **Users table schema** | FAIL | `users.id` is not an integer (see [`users.id` stays an integer](#usersid-stays-an-integer)) or lacks a primary key, or `users.username` lacks a unique index. |
 
 Fix every `fail` result before continuing. After deploy, `GET /api/v1/upgrade` and the admin **System Health** page return the same `checks` array plus root-server, Google Maps or BMLT Geo, Twilio webhook, and Twilio compliance validations (US voice geo permissions, Trust Hub, A2P SMS registration, toll-free verification).
 
@@ -104,7 +104,7 @@ Yap 5.0 keeps the same integer auto-increment `users.id` primary key as 4.5.x. S
 
 If you store Yap user ids anywhere outside Yap, they continue to work after upgrade.
 
-**5.0.0-beta note:** Early betas included a destructive UUID migration for `users.id`. If you upgraded a beta and ran that migration, restore from your pre-beta backup before installing the final 5.0.0 release.
+**5.0.0-beta note:** Early betas included a destructive UUID migration for `users.id`. If you upgraded a beta and ran that migration, restore from your pre-beta backup before installing the final 5.0.0 release. The Upgrade Advisor's **Users table schema** check fails on such a database and names the column type it found, for example `char(36)`.
 
 ### `SESSION_DRIVER=database`
 

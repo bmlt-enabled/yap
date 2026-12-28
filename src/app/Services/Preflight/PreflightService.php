@@ -15,6 +15,7 @@ class PreflightService
     // release.yml), which run the suite against each minimum.
     private const MYSQL_MIN_VERSION = '8.0.0';
     private const MARIADB_MIN_VERSION = '10.3.0';
+    private const USERS_ID_HELP_URL = 'https://yap.bmlt.app/miscellaneous/upgrading-from-yap-4x-to-yap-5x#usersid-stays-an-integer';
 
     public function __construct(
         private SettingsService $settings,
@@ -179,6 +180,25 @@ class PreflightService
 
     private function checkUsersSchema(): PreflightCheck
     {
+        // Checked before the primary key: 5.0.0-beta1 converted users.id to a
+        // UUID (#1779), and if that stopped partway the column is missing or
+        // has no key. Adding a key would not fix either. The link is in the
+        // message because /api/v1/upgrade does not return the remediation.
+        $idType = DB::selectOne("SHOW COLUMNS FROM users WHERE Field = 'id'")?->Type;
+
+        if ($idType === null || !preg_match('/^(tiny|small|medium|big)?int\b/i', $idType)) {
+            return PreflightCheck::fail(
+                'users_schema',
+                'Users table schema',
+                sprintf(
+                    '%s Yap needs an integer users.id, or admin logins will not work. See %s',
+                    $idType === null ? 'The users table has no id column.' : "users.id is $idType.",
+                    self::USERS_ID_HELP_URL,
+                ),
+                'Early 5.0.0 betas converted users.id to a UUID. Restore the database from a backup made before that beta was installed.',
+            );
+        }
+
         $createTable = DB::selectOne('SHOW CREATE TABLE users');
         $sql = $createTable->{'Create Table'};
 
@@ -203,7 +223,7 @@ class PreflightService
         return PreflightCheck::pass(
             'users_schema',
             'Users table schema',
-            'users.id has a primary key and users.username has a unique index.',
+            'users.id is an integer primary key and users.username has a unique index.',
         );
     }
 
