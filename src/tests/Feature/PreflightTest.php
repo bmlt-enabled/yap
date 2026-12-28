@@ -154,6 +154,83 @@ test('preflight service reports missing users unique index', function () {
     expect($schemaCheck['remediation'])->toContain('username_unique');
 });
 
+/**
+ * What 5.0.0-beta1's 2025_01_01_163927_convert_id_to_guid_in_users_table did.
+ */
+function convertUsersIdToUuid(): void
+{
+    DB::statement('ALTER TABLE users DROP COLUMN id');
+    DB::statement('ALTER TABLE users ADD COLUMN id CHAR(36) NULL FIRST');
+    DB::statement('UPDATE users SET id = UUID()');
+    DB::statement('ALTER TABLE users MODIFY id CHAR(36) NOT NULL, ADD PRIMARY KEY (id)');
+}
+
+function usersSchemaCheck(): array
+{
+    return collect(app(PreflightService::class)->run()['checks'])->firstWhere('id', 'users_schema');
+}
+
+test('yap:preflight fails when users.id is a uuid', function () {
+    insertLegacyPreflightUser(31, 'uuid_user');
+    convertUsersIdToUuid();
+
+    $this->artisan('yap:preflight')
+        ->assertExitCode(1)
+        ->expectsOutputToContain('[FAIL] Users table schema')
+        ->expectsOutputToContain('users.id is char(36)')
+        ->expectsOutputToContain('Restore the database from a backup');
+});
+
+test('upgrade endpoint is not ready when users.id is a uuid', function () {
+    insertLegacyPreflightUser(32, 'uuid_user');
+    convertUsersIdToUuid();
+    setupUpgradeAdvisorMocks();
+
+    $response = $this->get('/api/v1/upgrade');
+
+    $response->assertStatus(200)->assertJson(['status' => false]);
+    expect($response->json('message'))
+        ->toContain('users.id is char(36)')
+        ->toContain('https://yap.bmlt.app/miscellaneous/upgrading-from-yap-4x-to-yap-5x');
+
+    $check = collect($response->json('checks'))->firstWhere('id', 'users_schema');
+    expect($check['status'])->toBe('fail');
+});
+
+test('preflight names the uuid column when the conversion stopped before the primary key', function () {
+    DB::statement('ALTER TABLE users DROP COLUMN id');
+    DB::statement('ALTER TABLE users ADD COLUMN id CHAR(36) NULL FIRST');
+
+    $check = usersSchemaCheck();
+
+    expect($check['passed'])->toBeFalse();
+    expect($check['message'])->toContain('users.id is char(36)');
+});
+
+test('preflight fails when users.id is missing', function () {
+    DB::statement('ALTER TABLE users DROP COLUMN id');
+
+    $check = usersSchemaCheck();
+
+    expect($check['passed'])->toBeFalse();
+    expect($check['message'])->toStartWith('The users table has no id column.');
+});
+
+test('preflight still reports an integer users.id without a primary key', function () {
+    DB::statement('ALTER TABLE users MODIFY id INT NOT NULL, DROP PRIMARY KEY');
+
+    $check = usersSchemaCheck();
+
+    expect($check['passed'])->toBeFalse();
+    expect($check['message'])->toBe('users.id does not have a primary key.');
+});
+
+test('preflight passes integer users.id columns', function (string $type) {
+    DB::statement("ALTER TABLE users MODIFY id $type NOT NULL AUTO_INCREMENT");
+
+    expect(usersSchemaCheck()['passed'])->toBeTrue();
+})->with(['INT', 'INT(11)', 'INT UNSIGNED', 'BIGINT UNSIGNED', 'SMALLINT', 'MEDIUMINT', 'TINYINT']);
+
 test('preflight service passes php version at composer minimum', function () {
     $result = app(PreflightService::class)->run();
     $phpCheck = collect($result['checks'])->firstWhere('id', 'php_version');
