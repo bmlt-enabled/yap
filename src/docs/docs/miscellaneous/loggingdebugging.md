@@ -19,6 +19,13 @@ Turn this off on production helplines once you have captured the issue.
 
 Yap writes Laravel logs to `src/storage/logs/laravel.log`. Check this file when the admin SPA or API returns 500 errors without detail in the browser. On shared hosting you may need to use your provider's file manager or log viewer to read this path.
 
+## Admin login: password accepted, session not recognized
+
+If the admin login page says that your username and password were accepted but the server did not recognize your new session, Yap issued a login token and then refused it on the next request. Check that:
+
+- **The web server passes the `Authorization` header to PHP.** On Apache, Yap's `.htaccess` does this. It is a hidden file, so it is easy to miss when copying the release; replace it each time you upgrade, and set `AllowOverride All` for Yap's folder. See [Setup](../general/01-setup.md).
+- **A reverse proxy in front of Yap forwards the `Authorization` header** rather than removing it or using it for its own login.
+
 ## Twilio debugger
 
 The Twilio Console **Monitor → Logs → Errors** page shows webhook failures (403 signature errors, 500 PHP exceptions, timeouts). Each failed request includes the response body Yap returned.
