@@ -88,7 +88,8 @@ class TestEnvironmentSeeder extends Seeder
             'parent_id' => 0,
             'data_type' => DataType::YAP_CALL_HANDLING_V2,
         ], [
-            // The shape the Call Handling dialog saves (CallHandlingModel.js).
+            // The shape the 5.0.0 betas' Call Handling dialog saved, with numeric
+            // strategies. The dialog now saves strings (CallHandlingModel.js).
             'data' => json_encode([[
                 'volunteer_routing' => 'volunteers',
                 'forced_caller_id' => '',

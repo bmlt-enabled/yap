@@ -51,6 +51,7 @@ Includes all applicable fixes from 4.5.1–4.5.4.
 * HTML formatted notifications for voicemail.
 * Added enabled field to volunteer CSV and JSON exports, with download buttons on Volunteers page. [#1411]
 * Root service body admins can now access meeting request logs that have no service_body_id assigned. [#1399]
+* **The Call Handling popup can edit every field again.** Text fields, including the greeting URLs, and Gender Routing could not be changed, Gender Routing showed as on when it was off, and **Save Changes** was enabled with nothing to save. [#1778]
 
 ### 4.5.4 (December 8, 2026)
 * Added a **Restore hidden voicemails** button to the admin **Voicemail** page, so restoring needs no shell access or `php artisan`. Before 4.5.3, Delete only hid a voicemail in Yap and left its recording in Twilio. When a service body has voicemails like that, its Voicemail page shows how many and offers the button; it asks for confirmation, then puts them back on the list, and deleting them there removes the recordings from Twilio. Only admins of that service body can restore. Voicemails deleted by 4.5.3 come back too, because 4.5.3 marked them the same way; delete them again and they go (a recording Twilio has already removed still disappears from Yap). Voicemails deleted from now on are marked as deleted from Twilio and are never offered for restore. [#1706]

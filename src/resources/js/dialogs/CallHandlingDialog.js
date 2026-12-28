@@ -1,65 +1,115 @@
 import {
+    Alert,
     Button,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle, InputLabel, Link, MenuItem, Select, Switch, TextField, Typography
 } from "@mui/material";
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import apiClient from "../services/api";
-import {defaultCallHandlingData} from "../models/CallHandlingModel";
+import {defaultCallHandlingData, isSameCallHandling, normalizeCallHandling} from "../models/CallHandlingModel";
 import {CALL_STRATEGY, SMS_STRATEGY, VOLUNTEER_ROUTING_OPTIONS} from "../constants"; // Adjust path as needed
 
 export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
     const [callHandlingData, setCallHandlingData] = useState(defaultCallHandlingData)
+    const [savedData, setSavedData] = useState(defaultCallHandlingData);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
 
-    const getCallHandlingData = async() => {
-        setLoading(true)
-        if (serviceBodyId) {
-            try {
-                const response = await apiClient(`/api/v1/callHandling?serviceBodyId=${serviceBodyId}`);
-                const responseData = await response.data;
-                if (responseData && responseData.data && Array.isArray(responseData.data) && responseData.data.length > 0) {
-                    setCallHandlingData({ ...defaultCallHandlingData, ...responseData.data[0] });
-                } else {
-                    setCallHandlingData(defaultCallHandlingData);
-                }
-            } catch (error) {
-                console.error("Error fetching data:", error);
-            }
-        }
-        setLoading(false)
-    }
+    // The service body the dialog shows now, for a save that finishes after the
+    // dialog was closed or moved to another one.
+    const currentServiceBodyId = useRef(serviceBodyId);
+
+    const hasChanges = !isSameCallHandling(callHandlingData, savedData);
 
     const saveCallHandlingData = async () => {
+        setSaving(true);
+        setSaveFailed(false);
         try {
-            const response = await apiClient.post(`/api/v1/callHandling?serviceBodyId=${serviceBodyId}`, callHandlingData);
-            console.log("Save successful:", response.data);
-            onClose(); // Close the dialog after successful save
+            await apiClient.post(`/api/v1/callHandling?serviceBodyId=${serviceBodyId}`, callHandlingData);
+            if (currentServiceBodyId.current === serviceBodyId) {
+                onClose(); // Close the dialog after successful save
+            }
         } catch (error) {
             console.error("Error saving call handling data:", error);
+            if (currentServiceBodyId.current === serviceBodyId) {
+                setSaving(false);
+                setSaveFailed(true);
+            }
         }
     };
 
-    const handleChange = (event) => {
-        let value = event.target.checked ?? event.target.value
-        setCallHandlingData({
-            ...callHandlingData,
-            [event.target.name]: value,
-        });
+    const setField = (name, value) => {
+        setCallHandlingData((current) => ({ ...current, [name]: value }));
     };
+
+    const handleChange = (event) => setField(event.target.name, event.target.value);
 
     const shouldShowField = (fieldName, allowedValues) => {
         return allowedValues.includes(callHandlingData[fieldName]);
     };
 
     useEffect(() => {
-        getCallHandlingData()
+        currentServiceBodyId.current = serviceBodyId;
+        setSaving(false);
+        if (!serviceBodyId) {
+            return;
+        }
+
+        // Set once the dialog moves to another service body, so a slow response
+        // for the previous one can't replace (and then be saved over) this one.
+        let stale = false;
+
+        const getCallHandlingData = async () => {
+            setLoading(true);
+            setLoadFailed(false);
+            setSaveFailed(false);
+            try {
+                const response = await apiClient(`/api/v1/callHandling?serviceBodyId=${serviceBodyId}`);
+                if (stale) {
+                    return;
+                }
+                const data = normalizeCallHandling(response.data?.data?.[0]);
+                setCallHandlingData(data);
+                setSavedData(data);
+            } catch (error) {
+                if (stale) {
+                    return;
+                }
+                console.error("Error fetching data:", error);
+                setLoadFailed(true);
+            }
+            setLoading(false);
+        };
+
+        getCallHandlingData();
+
+        return () => {
+            stale = true;
+        };
     }, [serviceBodyId])
 
     if (loading) {
         return <Dialog onClose={onClose} open={open}><DialogContent>Loading...</DialogContent></Dialog>; // Show loading indicator
+    }
+
+    // Without the stored settings there is nothing safe to edit: saving would
+    // replace them with the defaults.
+    if (loadFailed) {
+        return (
+            <Dialog fullWidth open={open} onClose={() => onClose()}>
+                <DialogTitle>Service Body Call Handling ({serviceBodyId})</DialogTitle>
+                <DialogContent>
+                    <Alert severity="error">Could not load the call handling settings. Close this window and try again.</Alert>
+                </DialogContent>
+                <DialogActions>
+                    <Button color="error" onClick={() => onClose()}>Close</Button>
+                </DialogActions>
+            </Dialog>
+        );
     }
 
     return (
@@ -91,6 +141,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                         <InputLabel htmlFor="forced_caller_id">Forced Caller Id (Must be Twilio Verified):</InputLabel>
                         <TextField
                             id="forced_caller_id"
+                            name="forced_caller_id"
                             value={callHandlingData.forced_caller_id ?? ""}
                             onChange={handleChange}
                             fullWidth
@@ -106,6 +157,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                         <InputLabel htmlFor="volunteers_redirect_id">Volunteers Redirect Id:</InputLabel>
                         <TextField
                             id="volunteers_redirect_id"
+                            name="volunteers_redirect_id"
                             label="Volunteers Redirect Id"
                             value={callHandlingData.volunteers_redirect_id}
                             onChange={handleChange}
@@ -123,6 +175,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                         <InputLabel htmlFor="call_timeout">Call Timeout (default: 20 seconds):</InputLabel>
                         <TextField
                             id="call_timeout"
+                            name="call_timeout"
                             value={callHandlingData.call_timeout}
                             onChange={handleChange}
                             fullWidth
@@ -139,9 +192,9 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                         <InputLabel htmlFor="gender_routing">Gender Routing:</InputLabel>
                         <Switch
                             id="gender_routing"
-                            checked={Boolean(callHandlingData.gender_routing)}
-                            inputProps={{name: "gender_routing"}}
-                            onChange={handleChange}
+                            name="gender_routing"
+                            checked={callHandlingData.gender_routing}
+                            onChange={(event) => setField("gender_routing", event.target.checked)}
                         />
                     </>
                 )}
@@ -225,6 +278,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                             Chair/Coordinator):</InputLabel>
                         <TextField
                             id="primary_contact"
+                            name="primary_contact"
                             value={callHandlingData.primary_contact ?? ""}
                             onChange={handleChange}
                             fullWidth
@@ -244,6 +298,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                                 Chair/Coordinator)</InputLabel>
                             <TextField
                                 id="primary_contact_email"
+                                name="primary_contact_email"
                                 value={callHandlingData.primary_contact_email ?? ""}
                                 onChange={handleChange}
                                 fullWidth
@@ -259,6 +314,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                                                                         href="https://yap.bmlt.app/helpline/music-on-hold/">info</a>):</InputLabel>
                             <TextField
                                 id="moh"
+                                name="moh"
                                 value={callHandlingData.moh ?? ""}
                                 onChange={handleChange}
                                 fullWidth
@@ -283,6 +339,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                             </Typography>
                             <TextField
                                 id="override_en_US_greeting"
+                                name="override_en_US_greeting"
                                 value={callHandlingData.override_en_US_greeting ?? ""}
                                 onChange={handleChange}
                                 fullWidth
@@ -308,6 +365,7 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                             </Typography>
                             <TextField
                                 id="override_en_US_voicemail_greeting"
+                                name="override_en_US_voicemail_greeting"
                                 value={callHandlingData.override_en_US_voicemail_greeting ?? ""}
                                 onChange={handleChange}
                                 fullWidth
@@ -315,9 +373,12 @@ export function CallHandlingDialog({ open, onClose, serviceBodyId }) {
                         </>
                     )}
             </DialogContent>
+            {saveFailed && (
+                <Alert severity="error">Could not save the call handling settings. Your changes are still here; try again.</Alert>
+            )}
             <DialogActions>
                 <Button color="error" onClick={() => onClose()}>Close</Button>
-                <Button color="primary" onClick={saveCallHandlingData}>Save Changes</Button>
+                <Button color="primary" onClick={saveCallHandlingData} disabled={!hasChanges || saving}>Save Changes</Button>
             </DialogActions>
         </Dialog>
     );
